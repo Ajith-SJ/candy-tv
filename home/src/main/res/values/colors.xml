@@ -1,0 +1,11 @@
+<resources>
+    <color name="plum">#1C0A33</color>
+    <color name="text">#FFF6FB</color>
+    <color name="muted">#CDB8E6</color>
+    <color name="pink">#FF5CA8</color>
+    <color name="lilac">#9B5CFF</color>
+    <color name="sky">#5CC8FF</color>
+    <color name="mint">#5CF2C8</color>
+    <color name="lemon">#FFE45C</color>
+    <color name="glass">#2EFFFFFF</color>
+</resources>

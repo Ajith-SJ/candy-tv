@@ -1,0 +1,9 @@
+<resources>
+    <style name="CandyTheme" parent="android:Theme.DeviceDefault.NoActionBar">
+        <!-- The gradient is the window background, so it shows instantly when Home is pressed. -->
+        <item name="android:windowBackground">@drawable/bg_candy</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:colorAccent">@color/pink</item>
+        <item name="android:defaultFocusHighlightEnabled">false</item>
+    </style>
+</resources>

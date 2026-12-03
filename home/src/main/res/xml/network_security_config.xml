@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS everywhere, except the FRITZ!Box's status service on the home network (TR-064 status
+     queries, no password involved). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.178.1</domain>
+    </domain-config>
+</network-security-config>

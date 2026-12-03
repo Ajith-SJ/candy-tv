@@ -1,0 +1,12 @@
+<resources>
+    <!-- Internet palette: deep teal with a lime accent -->
+    <color name="bg">#083635</color>
+    <color name="toolbar">#0B4645</color>
+    <color name="omnibox">#062B2A</color>
+    <color name="text">#F1F3E6</color>
+    <color name="hint">#9DB8AE</color>
+    <color name="accent">#C8C96A</color>
+    <color name="teal">#088B7D</color>
+    <color name="navy">#374472</color>
+    <color name="danger">#C62F3B</color>
+</resources>

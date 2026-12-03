@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Can't open page</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #083635; color: #F1F3E6;
+    font-family: "Google Sans", Roboto, Arial, sans-serif; }
+  main { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 0 48px; box-sizing: border-box; }
+  .icon { width: 72px; height: 72px; border-radius: 50%; background: #0B4645; color: #C8C96A;
+    display: flex; align-items: center; justify-content: center; font-size: 40px; }
+  h1 { font-weight: 400; font-size: 28px; margin: 22px 0 8px; }
+  p { color: #9DB8AE; font-size: 17px; max-width: 640px; line-height: 1.5; margin: 0; }
+  .url { color: #C8C96A; font-size: 14px; margin-top: 12px; word-break: break-all; }
+  button { margin-top: 28px; background: #C8C96A; color: #062B2A; border: 0; border-radius: 22px;
+    font-size: 17px; font-weight: 600; padding: 12px 36px; }
+  button:hover { outline: 3px solid #F1F3E6; }
+</style>
+</head>
+<body>
+<main>
+  <div class="icon">!</div>
+  <h1>Can't open this page</h1>
+  <p>{{MESSAGE}}</p>
+  <div class="url">{{URL}}</div>
+  <button onclick="location.replace({{URL_JS}})">Try again</button>
+</main>
+</body>
+</html>

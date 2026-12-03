@@ -1,0 +1,16 @@
+# Build output and local machine settings
+build/
+.gradle/
+local.properties
+*.apk
+!dist/*.apk
+*.aab
+*.keystore
+*.jks
+.idea/
+*.iml
+.DS_Store
+.kotlin/
+
+# Private branding for the author's own builds (overrides the neutral icons in release builds).
+app/src/release/

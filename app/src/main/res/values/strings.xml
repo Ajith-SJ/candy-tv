@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Internet</string>
+    <string name="omnibox_hint">Search Google or type a URL</string>
+</resources>

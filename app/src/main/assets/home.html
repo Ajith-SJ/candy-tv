@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internet</title>
+<style>
+  :root { --bg:#083635; --card:#0B4645; --card-hi:#0f5a58; --field:#062B2A; --text:#F1F3E6;
+    --muted:#9DB8AE; --lime:#C8C96A; --teal:#088B7D; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "Google Sans", Roboto, Arial, sans-serif; overflow-x: hidden; }
+  main { max-width: 880px; margin: 0 auto; padding: 22px 24px 16px; display: flex;
+    flex-direction: column; align-items: center; }
+  header { width: 100%; display: flex; align-items: center; gap: 28px; }
+  header img { height: 54px; }
+  .when { text-align: left; }
+  #date { color: var(--text); font-size: 22px; font-weight: 300; }
+  form { width: 100%; margin-top: 20px; }
+  #q { width: 100%; height: 50px; border-radius: 25px; border: 2px solid transparent;
+    background: var(--field); color: var(--text); font-size: 18px; padding: 0 24px; outline: none; }
+  #q::placeholder { color: var(--muted); }
+  #q:focus, #q:hover { border-color: var(--lime); }
+  #tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; width: 100%; margin-top: 20px; }
+  .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 14px 8px 12px; border-radius: 16px; background: var(--card); color: inherit;
+    text-decoration: none; border: 2px solid transparent; transition: background .15s, transform .15s, border-color .15s; }
+  .tile:hover { background: var(--card-hi); border-color: var(--lime); transform: scale(1.04); }
+  .tile img, .tile .letter { width: 44px; height: 44px; border-radius: 50%; background: var(--field); }
+  .tile .letter { display: flex; align-items: center; justify-content: center; font-size: 24px; color: var(--lime); }
+  .tile span { font-size: 15px; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tile .x { position: absolute; top: 6px; right: 8px; width: 26px; height: 26px; border-radius: 50%;
+    display: none; align-items: center; justify-content: center; color: var(--muted); font-size: 18px; }
+  .tile:hover .x { display: flex; }
+  .tile .x:hover { background: var(--teal); color: #fff; }
+  #vpn { width: 100%; margin-top: 20px; display: none; align-items: center; gap: 16px;
+    padding: 12px 14px 12px 20px; border-radius: 16px; background: #3a1d22; border: 2px solid #C62F3B; }
+  #vpn.show { display: flex; }
+  #vpn .dot { width: 12px; height: 12px; border-radius: 50%; background: #ff5a5f; flex: none; }
+  #vpn .msg { flex: 1; font-size: 16px; }
+  #vpn .msg small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  #vpn button { background: var(--lime); color: var(--field); border: 0; border-radius: 20px;
+    font-size: 15px; font-weight: 600; padding: 10px 22px; border: 3px solid transparent; }
+  #vpn button:hover { border-color: var(--text); }
+  #vpn button.ghost { background: transparent; color: var(--text); border-color: var(--muted); }
+  #vpn button.ghost:hover { border-color: var(--lime); color: var(--lime); }
+  #stats { width: 100%; margin-top: 16px; }
+  #stats h2, #recent h2 { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: .08em;
+    text-transform: uppercase; margin: 0 0 8px 4px; }
+  #stats h2 span { text-transform: none; letter-spacing: 0; }
+  .nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .num { background: var(--field); border-radius: 14px; padding: 8px 14px; }
+  .num b { display: block; font-size: 22px; font-weight: 500; color: var(--lime); }
+  .num small { color: var(--muted); font-size: 12px; }
+  #recent { width: 100%; margin-top: 14px; display: none; }
+  #recent.show { display: block; }
+  .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .chip { display: flex; gap: 10px; align-items: center; min-width: 0; padding: 6px; border-radius: 12px;
+    background: var(--card); color: inherit; text-decoration: none; border: 2px solid transparent; }
+  .chip:hover { border-color: var(--lime); background: var(--card-hi); }
+  .chip img { flex: none; width: 96px; height: 54px; border-radius: 8px; object-fit: cover; background: var(--field); }
+  .chip .t { min-width: 0; }
+  .chip div { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip .ep { font-size: 12px; color: var(--text); opacity: .8; }
+  .chip small { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #tip { margin-top: 14px; color: var(--muted); font-size: 12px; text-align: center; line-height: 1.6; }
+  #tip b { color: var(--lime); font-weight: 500; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="brand_logo.png" alt="">
+    <!-- The time itself is Candy's corner clock (shown over Internet); the page keeps the date. -->
+    <div class="when"><div id="date"></div></div>
+  </header>
+  <div id="vpn">
+    <div class="dot"></div>
+    <div class="msg">VPN is not connected<small>JioHotstar needs it · Reconnect uses your last ExpressVPN location</small></div>
+    <button id="vpnbtn">Reconnect VPN</button>
+    <button id="vpnapp" class="ghost">Open ExpressVPN</button>
+  </div>
+  <form id="f"><input id="q" type="search" placeholder="Search Google or type a URL" autocomplete="off"></form>
+  <div id="tiles"></div>
+  <section id="stats">
+    <h2>Your stats <span id="since"></span></h2>
+    <div class="nums">
+      <div class="num"><b id="sWatch">0 h</b><small>watched</small></div>
+      <div class="num"><b id="sWeek">0 h</b><small>watched this week</small></div>
+      <div class="num"><b id="sTitles">0</b><small>titles watched</small></div>
+      <div class="num"><b id="sBrowse">0 h</b><small>in Internet</small></div>
+    </div>
+  </section>
+  <section id="recent"><h2>Continue watching</h2><div class="chips" id="chips"></div></section>
+  <div id="tip"><b>Arrows</b> move the pointer · <b>OK</b> clicks · hold <b>▲▼</b> near the edge to scroll ·
+    <b>☆</b> pins the current page here</div>
+</main>
+<script>
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function tick() {
+    var d = new Date();
+    document.getElementById('date').textContent =
+      d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+  tick(); setInterval(tick, 10000);
+
+  function toUrl(t) {
+    t = t.trim();
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return t;
+    if (!/\s/.test(t) && /^[^\s]+\.[a-z]{2,}(:\d+)?(\/.*)?$/i.test(t)) return 'https://' + t;
+    return 'https://www.google.com/search?q=' + encodeURIComponent(t);
+  }
+  document.getElementById('f').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = document.getElementById('q').value;
+    if (v.trim()) location.href = toUrl(v);
+  });
+
+  function render() {
+    var list = [];
+    try { list = JSON.parse(window.TVHome ? TVHome.bookmarks() : '[]'); } catch (e) {}
+    var box = document.getElementById('tiles');
+    box.innerHTML = '';
+    list.forEach(function (b) {
+      var host = '';
+      try { host = new URL(b.url).hostname; } catch (e) {}
+      var a = document.createElement('a');
+      a.className = 'tile'; a.href = b.url;
+      var img = document.createElement('img');
+      img.src = 'https://www.google.com/s2/favicons?sz=128&domain=' + encodeURIComponent(host);
+      img.onerror = function () {
+        var l = document.createElement('div');
+        l.className = 'letter'; l.textContent = (b.title || host || '?').charAt(0).toUpperCase();
+        img.replaceWith(l);
+      };
+      var name = document.createElement('span'); name.textContent = b.title || host;
+      var x = document.createElement('div'); x.className = 'x'; x.textContent = '×'; x.title = 'Remove';
+      x.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (window.TVHome) TVHome.remove(b.url);
+        render();
+      });
+      a.appendChild(img); a.appendChild(name); a.appendChild(x);
+      box.appendChild(a);
+    });
+  }
+  render();
+
+  function hours(ms) {
+    var m = Math.round(ms / 60000);
+    if (m < 60) return m + ' min';
+    var h = ms / 3600000;
+    return (h < 10 ? h.toFixed(1) : Math.round(h)) + ' h';
+  }
+  function renderStats() {
+    var s = null;
+    try { s = JSON.parse(window.TVHome ? TVHome.stats() : 'null'); } catch (e) {}
+    if (!s) return;
+    document.getElementById('sWatch').textContent = hours(s.watchMs);
+    document.getElementById('sWeek').textContent = hours(s.weekWatchMs);
+    document.getElementById('sTitles').textContent = s.titlesWatched;
+    document.getElementById('sBrowse').textContent = hours(s.browseMs);
+    document.getElementById('since').textContent =
+      '· since ' + new Date(s.since).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) +
+      (s.topLang ? ' · mostly ' + s.topLang + ' (' + hours(s.topLangMs) + ')' : '');
+    var chips = document.getElementById('chips');
+    chips.innerHTML = '';
+    s.recent.forEach(function (t) {
+      var a = document.createElement('a');
+      a.className = 'chip'; a.href = t.url;
+      if (t.img) {
+        var img = document.createElement('img');
+        img.src = t.img; img.loading = 'lazy';
+        img.onerror = function () { img.remove(); };
+        a.appendChild(img);
+      }
+      var box = document.createElement('div'); box.className = 't';
+      var n = document.createElement('div'); n.textContent = t.name; box.appendChild(n);
+      if (t.sub) { var e = document.createElement('div'); e.className = 'ep'; e.textContent = t.sub; box.appendChild(e); }
+      var m = document.createElement('small');
+      m.textContent = [t.lang, t.genre, hours(t.ms)].filter(Boolean).join(' · ') + (t.lang ? '' : ' · ' + t.site);
+      box.appendChild(m);
+      a.appendChild(box); chips.appendChild(a);
+    });
+    document.getElementById('recent').classList.toggle('show', s.recent.length > 0);
+  }
+  renderStats();
+
+  window.onVpn = function (on) { document.getElementById('vpn').classList.toggle('show', !on); };
+  onVpn(window.TVHome ? TVHome.vpnOn() : true);
+  document.getElementById('vpnbtn').addEventListener('click', function () { if (window.TVHome) TVHome.openVpn(true); });
+  document.getElementById('vpnapp').addEventListener('click', function () { if (window.TVHome) TVHome.openVpn(false); });
+</script>
+</body>
+</html>
