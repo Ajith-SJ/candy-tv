@@ -8,4 +8,9 @@
     <color name="mint">#5CF2C8</color>
     <color name="lemon">#FFE45C</color>
     <color name="glass">#2EFFFFFF</color>
+    <!-- Opaque surfaces (cheaper than see-through glass on this GPU) and the warm kicker gold. -->
+    <color name="surface">#2A1745</color>
+    <color name="surface_hi">#3A2160</color>
+    <color name="text3">#8E7AA8</color>
+    <color name="gold">#F2C879</color>
 </resources>

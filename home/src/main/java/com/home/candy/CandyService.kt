@@ -10,7 +10,12 @@ object CandyService {
     }
 
     /** Candy's own screens call this from onResume (true) and onPause (false). */
+    /** A Candy screen is up: remembered for the helper when it (re)starts later, e.g. after an update. */
+    @Volatile var screenOpen = false
+        private set
+
     fun ownScreen(open: Boolean) {
+        screenOpen = open
         HomeKeyService.instance?.let { s -> android.os.Handler(android.os.Looper.getMainLooper()).post { s.ownClock = open; s.refreshClock() } }
     }
 

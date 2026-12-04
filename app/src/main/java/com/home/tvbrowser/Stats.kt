@@ -18,6 +18,8 @@ class Stats(private val prefs: SharedPreferences) {
     private class Title(
         val name: String, val site: String, var url: String, var watchedMs: Long, var lastAt: Long,
         var sub: String = "", var lang: String = "", var genre: String = "", var img: String = "",
+        /** How far into the last episode or the movie (0..1), -1 when unknown. */
+        var progress: Float = -1f,
     )
 
     private var browseMs = prefs.getLong(K_BROWSE, 0)
@@ -48,10 +50,11 @@ class Stats(private val prefs: SharedPreferences) {
                 val title = Title(
                     name, t.getString("site"), t.getString("url"), t.getLong("ms"), t.getLong("at"),
                     t.optString("sub"), t.optString("lang"), t.optString("genre"), t.optString("img"),
+                    t.optDouble("prog", -1.0).toFloat(),
                 )
                 val old = titles[key(name)]
                 if (old == null) titles[key(name)] = title
-                else { old.watchedMs += title.watchedMs; if (title.lastAt > old.lastAt) { old.lastAt = title.lastAt; old.url = title.url } }
+                else { old.watchedMs += title.watchedMs; if (title.lastAt > old.lastAt) { old.lastAt = title.lastAt; old.url = title.url; old.progress = title.progress } }
             }
         }
         prefs.getString(K_LANGS, null)?.let { raw ->
@@ -84,6 +87,8 @@ class Stats(private val prefs: SharedPreferences) {
                 if (lang.isNotEmpty()) t.lang = lang
                 watching.optString("genre").let { if (it.isNotEmpty()) t.genre = it }
                 watching.optString("img").let { if (it.startsWith("https://")) t.img = it }
+                val dur = watching.optDouble("dur")
+                if (!dur.isNaN() && dur > 0) t.progress = (watching.optDouble("pos", 0.0) / dur).toFloat().coerceIn(0f, 1f)
             }
         }
         dirty = true
@@ -104,7 +109,7 @@ class Stats(private val prefs: SharedPreferences) {
                 trimmed.forEach {
                     put(JSONObject().put("name", it.name).put("site", it.site).put("url", it.url)
                         .put("ms", it.watchedMs).put("at", it.lastAt).put("sub", it.sub)
-                        .put("lang", it.lang).put("genre", it.genre).put("img", it.img))
+                        .put("lang", it.lang).put("genre", it.genre).put("img", it.img).put("prog", it.progress.toDouble()))
                 }
             }.toString())
             .putString(K_LANGS, JSONObject(langs as Map<*, *>).toString())
@@ -133,10 +138,29 @@ class Stats(private val prefs: SharedPreferences) {
             .put("recent", JSONArray().apply {
                 watched.sortedByDescending { it.lastAt }.take(recentShown).forEach {
                     put(JSONObject().put("name", it.name).put("site", it.site).put("url", it.url).put("ms", it.watchedMs)
-                        .put("at", it.lastAt).put("sub", it.sub).put("lang", it.lang).put("genre", it.genre).put("img", it.img))
+                        .put("at", it.lastAt).put("sub", it.sub).put("lang", it.lang).put("genre", it.genre).put("img", it.img)
+                        .put("progress", it.progress.toDouble()).put("finished", it.progress >= FINISHED)
+                        .put("resumeUrl", resumeUrl(it)))
                 }
             })
             .toString()
+    }
+
+    /**
+     * Where Continue should go: the episode or movie itself, but once an episode is finished (or we
+     * don't know how far you got), the series page: JioHotstar puts its own resume-or-next button
+     * there, so you don't get the old episode again.
+     */
+    private fun resumeUrl(t: Title): String {
+        // Progress unknown (saved before it was recorded) counts like finished: the series page
+        // shows JioHotstar's own resume-or-next button for your account.
+        if ((t.progress >= 0 && t.progress < FINISHED) || t.sub == "Movie") return t.url
+        val u = android.net.Uri.parse(t.url)
+        val p = u.pathSegments
+        // hotstar.com/in/shows/<serial>/<id>/<episode>/<id>/watch -> hotstar.com/in/shows/<serial>/<id>
+        if (u.host.orEmpty().contains("hotstar") && p.size >= 4 && p[1] == "shows")
+            return u.buildUpon().path(p.take(4).joinToString("/", prefix = "/")).query(null).build().toString()
+        return t.url
     }
 
     private fun key(name: String) = name.lowercase(Locale.ROOT)
@@ -164,6 +188,8 @@ class Stats(private val prefs: SharedPreferences) {
         private const val RECENT_SHOWN = 3
         private const val DAY_MS = 24 * 60 * 60 * 1000L
         private const val COUNTS_AS_WATCHED_MS = 5 * 60 * 1000L
+        /** From here on an episode counts as watched (the credits are left). */
+        private const val FINISHED = 0.92f
 
         private val SITE_SUFFIX = Regex("\\s+on\\s+(Jio ?Hotstar|Hotstar|YouTube|Einthusan)$", RegexOption.IGNORE_CASE)
         private val EPISODE = Regex("\\s+(S\\d+\\s+)?(Episode|Ep\\.?)\\s*\\d+.*$", RegexOption.IGNORE_CASE)

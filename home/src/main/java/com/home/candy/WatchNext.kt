@@ -19,6 +19,8 @@ class Resume(
     val progress: Float,
     val intent: Intent,
     val meta: String = "",
+    /** The last episode was finished: OK goes on to the next one. */
+    val next: Boolean = false,
 )
 
 /**
@@ -97,11 +99,20 @@ object WatchNext {
     /** The Internet browser's titles (JioHotstar and other sites) in the same shape. */
     fun fromBrowser(recent: org.json.JSONArray): List<Resume> = (0 until recent.length()).map { i ->
         val t: JSONObject = recent.getJSONObject(i)
+        // A finished episode: Continue opens the series (its next episode), not the old one again.
+        val finished = t.optBoolean("finished")
         Resume(
-            title = t.optString("name"), episode = t.optString("sub"), app = siteName(t.optString("site")),
-            pkg = "com.home.tvbrowser", picture = t.optString("img"), at = t.optLong("at"), progress = -1f,
-            intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(t.optString("url"))).setPackage("com.home.tvbrowser"),
+            title = t.optString("name"),
+            episode = t.optString("sub").let { if (finished && it.isNotEmpty()) "Next after " + it.split(" · ").take(2).joinToString(" · ") else it },
+            app = siteName(t.optString("site")),
+            pkg = "com.home.tvbrowser",
+            // The browser keeps JioHotstar's small 240 px thumbnail; its image server resizes on request.
+            picture = t.optString("img").replace("/upload/f_auto,w_240/", "/upload/f_auto,w_960/"), at = t.optLong("at"),
+            progress = if (finished) -1f else t.optDouble("progress", -1.0).toFloat(),
+            intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(t.optString("resumeUrl").ifEmpty { t.optString("url") }))
+                .setPackage("com.home.tvbrowser"),
             meta = listOf(t.optString("lang"), t.optString("genre")).filter { it.isNotEmpty() }.joinToString(" · "),
+            next = finished,
         )
     }
 

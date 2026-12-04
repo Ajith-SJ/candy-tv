@@ -74,6 +74,11 @@
 
         <!-- Exported so it can be opened directly (e.g. over adb for checks): it only shows information. -->
         <activity
+            android:name=".SmartHomeActivity"
+            android:exported="true"
+            android:screenOrientation="landscape" />
+
+        <activity
             android:name=".NetworkActivity"
             android:exported="true"
             android:screenOrientation="landscape" />
@@ -96,10 +101,34 @@
             android:exported="true"
             android:permission="android.permission.DUMP" />
 
+        <!-- adb-only (DUMP): name a device while setting up. -->
+        <receiver
+            android:name=".DeviceNameReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
         <receiver
             android:name=".PlanReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+
+        <!-- Fired by Candy's own timer alarms; the adb shell (DUMP permission) can fire it to test. -->
+        <receiver
+            android:name=".Timers$Receiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
+        <!-- Lets Candy see what's playing (Now playing card). Allowed once over adb:
+             cmd notification allow_listener com.home.candy/com.home.candy.MediaListener -->
+        <service
+            android:name=".MediaListener"
+            android:exported="true"
+            android:label="Candy Now playing"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".NetJob"

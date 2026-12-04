@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Round icon buttons in the top bar; a running timer widens one into a pill. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true"><shape><corners android:radius="24dp" /><solid android:color="#FFF6FB" /></shape></item>
+    <item><shape><corners android:radius="24dp" /><solid android:color="#2EFFFFFF" /></shape></item>
+</selector>

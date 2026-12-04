@@ -87,6 +87,10 @@ class MainActivity : Activity(), CursorView.Listener {
     private var resumed = false
     private var lastTick = 0L
     private var lastStatsSave = 0L
+    private val quality = QualityWatch()
+    private lateinit var notice: View
+    /** The notice on screen offers ▲ to reconnect the VPN. */
+    private var noticeVpn = false
 
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -118,6 +122,7 @@ class MainActivity : Activity(), CursorView.Listener {
         btnStar = findViewById(R.id.btn_star)
         btnUa = findViewById(R.id.btn_ua)
         btnVpn = findViewById(R.id.btn_vpn)
+        notice = findViewById(R.id.notice)
 
         webScale = resources.displayMetrics.density
         bookmarks = Bookmarks(prefs)
@@ -160,10 +165,13 @@ class MainActivity : Activity(), CursorView.Listener {
             load(if (currentUrl.startsWith("http")) currentUrl else HOME)
         }
         refreshVpn()
+        handler.removeCallbacks(qualityCheck)
+        handler.postDelayed(qualityCheck, QUALITY_INTERVAL_MS)
     }
 
     override fun onPause() {
         resumed = false
+        handler.removeCallbacks(qualityCheck)
         stats.save()
         if (currentUrl.startsWith("http")) prefs.edit().putString("last_url", currentUrl).apply()
         cursor.hideNow()
@@ -289,7 +297,8 @@ class MainActivity : Activity(), CursorView.Listener {
         omnibox.setOnEditorActionListener { _, actionId, event ->
             val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
             if (actionId != EditorInfo.IME_NULL || enter) {
-                load(toUrl(omnibox.text.toString()))
+                // Nothing typed: stay on the current page.
+                if (omnibox.text.isNotBlank()) load(toUrl(omnibox.text.toString()))
                 imm.hideSoftInputFromWindow(omnibox.windowToken, 0)
                 focusPage()
                 true
@@ -297,9 +306,13 @@ class MainActivity : Activity(), CursorView.Listener {
         }
         omnibox.setOnFocusChangeListener { _, has ->
             if (has) {
-                omnibox.setText(if (isHome(currentUrl)) "" else currentUrl)
-                omnibox.selectAll()
+                // Start empty so you can type straight away (the TV keyboard can't replace a
+                // selection); the current address stays visible as the grey hint.
+                omnibox.setText("")
+                omnibox.hint = if (isHome(currentUrl)) getString(R.string.omnibox_hint)
+                    else currentUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.")
             } else {
+                omnibox.hint = getString(R.string.omnibox_hint)
                 showUrl(currentUrl)
             }
         }
@@ -328,6 +341,13 @@ class MainActivity : Activity(), CursorView.Listener {
     }
 
     private fun isSameSite(a: String, b: String) = Uri.parse(a).host == Uri.parse(b).host
+
+    /** Same registrable site, e.g. einthusan.tv and cdn.einthusan.tv. */
+    private fun sameSite(a: String, b: String): Boolean {
+        fun root(u: String) = Uri.parse(u).host?.lowercase()?.split('.')?.takeLast(2)?.joinToString(".")
+        val ra = root(a) ?: return false
+        return ra.isNotEmpty() && ra == root(b)
+    }
 
     private fun onNavigated(url: String) {
         currentUrl = url
@@ -415,6 +435,11 @@ class MainActivity : Activity(), CursorView.Listener {
         }
         if (code == KeyEvent.KEYCODE_BACK) {
             if (!down) handleBack()
+            return true
+        }
+
+        if (noticeVpn && notice.visibility == View.VISIBLE && code == KeyEvent.KEYCODE_DPAD_UP) {
+            if (!down) { hideNotice.run(); openVpnApp(reconnect = true) }
             return true
         }
 
@@ -774,6 +799,30 @@ class MainActivity : Activity(), CursorView.Listener {
 
     private val hideOsd = Runnable { osd.visibility = View.GONE }
 
+    /** Every 5 s while on screen: has the video got worse, and why (see QualityWatch). */
+    private val qualityCheck = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            web.evaluateJavascript(QualityWatch.JS) { res ->
+                val state = if (res != null && res.startsWith("{")) runCatching { JSONObject(res) }.getOrNull() else null
+                quality.sample(state, isVpnConnected())?.let { showNotice(it) }
+            }
+            handler.postDelayed(this, QUALITY_INTERVAL_MS)
+        }
+    }
+
+    private val hideNotice = Runnable { notice.visibility = View.GONE; noticeVpn = false }
+
+    /** A small card at the top, over the video; it goes by itself. */
+    private fun showNotice(p: QualityWatch.Problem) {
+        findViewById<TextView>(R.id.notice_title).text = p.headline
+        findViewById<TextView>(R.id.notice_detail).text = p.detail
+        noticeVpn = p.suggestVpn && p.detail.contains("▲")
+        notice.visibility = View.VISIBLE
+        handler.removeCallbacks(hideNotice)
+        handler.postDelayed(hideNotice, if (noticeVpn) 12_000 else 8_000)
+    }
+
     private fun showOsd(text: String) {
         osd.text = text
         osd.visibility = View.VISIBLE
@@ -885,7 +934,10 @@ class MainActivity : Activity(), CursorView.Listener {
             fun open(url: String?) {
                 if (handled || url.isNullOrBlank() || url == "about:blank") return
                 handled = true
-                if (!adBlock.isBlocked(Uri.parse(url).host)) web.loadUrl(url)
+                // Follow a popup only when it stays on the current site; ad pop-unders and
+                // redirect tabs always jump off-site, so they're dropped.
+                val host = Uri.parse(url).host
+                if (!adBlock.isBlocked(host) && sameSite(currentUrl, url)) web.loadUrl(url)
                 handler.post { tmp.destroy() }
             }
             tmp.webViewClient = object : WebViewClient() {
@@ -940,6 +992,7 @@ class MainActivity : Activity(), CursorView.Listener {
         private const val SCROLL_MAX_PX = 70f
         private const val SCROLL_ACCEL = 0.06f
         private const val KEEP_AWAKE_INTERVAL_MS = 15_000L
+        private const val QUALITY_INTERVAL_MS = 5_000L
 
         private val DPAD_KEYS = setOf(
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP,
@@ -980,8 +1033,30 @@ class MainActivity : Activity(), CursorView.Listener {
          */
         private const val LITE_JS = """(function(){
             if (window.__tvLite) return; window.__tvLite = true;
+            // Times the programme stopped to load (not seeks, not its first seconds): see QualityWatch.
+            document.addEventListener('waiting', function(e){
+              var v = e.target;
+              if (v.tagName === 'VIDEO' && !v.seeking && v.currentTime > 5 && v.duration > 300)
+                window.__tvStalls = (window.__tvStalls || 0) + 1;
+            }, true);
+            // Real download speed: how long each big chunk (video segments) took to arrive, last 6.
+            // The plain average would read low whenever the player's buffer is full and it waits.
+            try {
+              new PerformanceObserver(function(list){
+                list.getEntries().forEach(function(r){
+                  var ms = r.responseEnd - r.requestStart;
+                  if (r.transferSize > 100000 && ms > 0) {
+                    var a = window.__tvNet || (window.__tvNet = []);
+                    a.push(r.transferSize * 8 / (ms / 1000) / 1e6);
+                    if (a.length > 6) a.shift();
+                  }
+                });
+              }).observe({type: 'resource'});
+            } catch (e) {}
             var st = document.createElement('style');
             st.textContent = '*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}' +
+              // Hide empty ad slots (standard ad identifiers) so blocked ads leave no blank gaps.
+              'ins.adsbygoogle,iframe[id^="google_ads"],iframe[id^="goog_"],.adspace-lb,[id^="div-gpt-ad"]{display:none!important}' +
               ':fullscreen *:not(video){box-shadow:none!important;text-shadow:none!important;filter:none!important}';
             // At document start there may be no <html> yet; appending then would throw and
             // skip everything below.
@@ -1056,6 +1131,11 @@ class MainActivity : Activity(), CursorView.Listener {
                 if (o.genre && !m.genre) m.genre = str(o.genre);
               });
             });
+            // How far into the programme (the longest video; ads are short).
+            var mv = null;
+            [].forEach.call(document.querySelectorAll('video'), function(v){
+              if (isFinite(v.duration) && v.duration > 300 && (!mv || v.duration > mv.duration)) mv = v; });
+            if (mv) { m.pos = mv.currentTime; m.dur = mv.duration; }
             var img = document.querySelector('meta[property="og:image"]');
             // Small poster for the start page (JioHotstar's image CDN resizes on request).
             if (img) m.img = img.content.replace('/upload/f_auto/', '/upload/f_auto,w_240/');

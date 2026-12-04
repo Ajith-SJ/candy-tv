@@ -14,15 +14,16 @@ import java.util.concurrent.Executors
 object Images {
     private val pool = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
-    private const val MAX_WIDTH = 960
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
 
     /** [onFail] runs on the main thread if the picture can't be loaded (gone, expired link…). */
-    fun load(url: String, into: ImageView, onFail: (() -> Unit)? = null) {
+    /** [maxW]: about the card's width in pixels; pictures are decoded no bigger (cards hold more in the cache). */
+    fun load(url: String, into: ImageView, maxW: Int = 520, onFail: (() -> Unit)? = null) {
         into.tag = url
-        cache.get(url)?.let { into.setImageBitmap(it); return }
+        val key = "$maxW:$url"
+        cache.get(key)?.let { into.setImageBitmap(it); return }
         val resolver = into.context.applicationContext.contentResolver
         pool.execute {
             val bmp = runCatching {
@@ -37,10 +38,13 @@ object Images {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 var sample = 1
-                while (bounds.outWidth / (sample * 2) >= MAX_WIDTH) sample *= 2
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                while (bounds.outWidth / (sample * 2) >= maxW) sample *= 2
+                // Straight into GPU memory: no upload in the middle of a scroll.
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+                    inSampleSize = sample; inPreferredConfig = Bitmap.Config.HARDWARE
+                })
             }.getOrNull() ?: run { onFail?.let { f -> main.post { if (into.tag == url) f() } }; return@execute }
-            cache.put(url, bmp)
+            cache.put(key, bmp)
             main.post { if (into.tag == url) into.setImageBitmap(bmp) }
         }
     }

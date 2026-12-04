@@ -60,14 +60,15 @@ class HomeActivity : Activity() {
     private lateinit var timeSection: View
     private lateinit var timeSub: TextView
     private lateinit var timeRow: LinearLayout
-    private lateinit var depSection: View
-    private lateinit var depTitle: TextView
-    private lateinit var depRows: LinearLayout
+    private lateinit var depSlot: FrameLayout
     @Volatile private var depStops: List<Departures.Stop> = emptyList()
     private val depBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private val netBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     /** Place.version when the stops were found: a new home or walk distance means finding them again. */
     private var depVersion = -1
+    private lateinit var smartSection: View
+    private lateinit var smartSummary: LinearLayout
+    private val smartBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private lateinit var netSection: View
     private lateinit var netSub: TextView
     private lateinit var netRow: LinearLayout
@@ -88,6 +89,14 @@ class HomeActivity : Activity() {
     private var traffic: NetInfo? = null
     private var devices: List<HomeNetwork.Device>? = null
     private var devicesAt = 0L
+    private lateinit var now: View
+    private lateinit var nowPlay: ImageView
+    private lateinit var timerBtn: TextView
+    private lateinit var sleepBtn: TextView
+    /** The music app's session the Now playing card follows. */
+    private var media: android.media.session.MediaController? = null
+    private var mediaArt = ""
+    private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,37 +108,47 @@ class HomeActivity : Activity() {
         vpnChip = findViewById(R.id.vpn)
         shelf = findViewById(R.id.shelf)
         hero = findViewById(R.id.hero)
-        hero.clipToOutline = true
-        hero.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        hero.setOnFocusChangeListener { v, has ->
-            val sc = if (has) 1.025f else 1f
-            v.animate().scaleX(sc).scaleY(sc).setInterpolator(LIFT).setDuration(240).start()
+        // Content cached as one texture; the focus ring is drawn outside it (see Card.kt).
+        findViewById<View>(R.id.hero_inner).apply {
+            clipToOutline = true
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
         }
+        hero.setOnFocusChangeListener { v, has -> Card.grow(v, has, 1.03f) }
         continueSection = findViewById(R.id.continue_section)
         continueRow = findViewById(R.id.continue_row)
         appsRow = findViewById(R.id.apps_row)
         timeSection = findViewById(R.id.time_section)
         timeSub = findViewById(R.id.time_sub)
         timeRow = findViewById(R.id.time_row)
-        depSection = findViewById(R.id.dep_section)
-        depTitle = findViewById(R.id.dep_title)
-        depRows = findViewById(R.id.dep_rows)
-        findViewById<View>(R.id.dep_panel).apply {
-            setOnClickListener { startActivity(Intent(this@HomeActivity, DeparturesActivity::class.java)) }
-            setOnFocusChangeListener { v, has ->
-                val sc = if (has) 1.02f else 1f
-                v.animate().scaleX(sc).scaleY(sc).setInterpolator(LIFT).setDuration(200).start()
-            }
-        }
+        depSlot = findViewById(R.id.dep_slot)
+        smartSection = findViewById(R.id.smart_section)
+        smartSummary = findViewById(R.id.smart_summary)
+        findViewById<View>(R.id.smart_panel).setOnClickListener { startActivity(Intent(this, SmartHomeActivity::class.java)) }
         netSection = findViewById(R.id.net_section)
         netSub = findViewById(R.id.net_sub)
         netRow = findViewById(R.id.net_row)
+        now = findViewById(R.id.now)
+        now.clipToOutline = true
+        nowPlay = findViewById(R.id.now_play)
+        timerBtn = findViewById(R.id.timer_btn)
+        sleepBtn = findViewById(R.id.sleep_btn)
+        timerBtn.setOnClickListener { timerPressed(Timers.TIMER) }
+        sleepBtn.setOnClickListener { timerPressed(Timers.SLEEP) }
+        findViewById<View>(R.id.power_btn).setOnClickListener { CandyService.sleep() }
+        findViewById<View>(R.id.now_open).setOnClickListener {
+            media?.packageName?.let { pkg -> packageManager.getLeanbackLaunchIntentForPackage(pkg)?.let { launch(it) } }
+        }
+        findViewById<View>(R.id.now_prev).setOnClickListener { media?.transportControls?.skipToPrevious() }
+        findViewById<View>(R.id.now_next).setOnClickListener { media?.transportControls?.skipToNext() }
+        nowPlay.setOnClickListener {
+            val m = media ?: return@setOnClickListener
+            if (NowPlaying.isPlaying(m)) m.transportControls.pause() else m.transportControls.play()
+        }
         shelf.viewTreeObserver.addOnGlobalFocusChangeListener { _, now -> if (now != null) follow(now) }
 
         vpnChip.setOnClickListener { openVpn(reconnect = !vpnOn) }
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         vpnChip.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_shield, 0, 0, 0)
-        weatherChip.setOnClickListener { chooseHome() }
         showWeather()
         NetJob.schedule(this)
     }
@@ -141,15 +160,23 @@ class HomeActivity : Activity() {
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         runCatching { connectivity.registerNetworkCallback(request, vpnCallback) }
+        runCatching {
+            getSystemService(android.media.session.MediaSessionManager::class.java)
+                .addOnActiveSessionsChangedListener(sessionsChanged, NowPlaying.listener(this), handler)
+        }
+        followMedia(NowPlaying.pick(this))
     }
 
     override fun onStop() {
         runCatching { connectivity.unregisterNetworkCallback(vpnCallback) }
+        runCatching { getSystemService(android.media.session.MediaSessionManager::class.java).removeOnActiveSessionsChangedListener(sessionsChanged) }
+        followMedia(null)
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         CandyService.ownScreen(true)
         tick.run()
         refreshVpn()
@@ -157,10 +184,14 @@ class HomeActivity : Activity() {
         refreshContinue()
         refreshScreenTime()
         network.run()
+        smartHome.run()
         departures.run()
         // Android drops reminders when the TV restarts: put back any for a planned train.
         Plan.get(this)?.let { Plan.schedule(this, it) }
         Bedtime.schedule(this)
+        Timers.restore(this)
+        showTimers()
+        followMedia(NowPlaying.pick(this))
         DepartureRows.town = Place.town(this)
         if (Place.version(this) != weatherVersion) { weatherVersion = Place.version(this); weather.invalidate() }
         if (weather.isStale) thread { weather.fetch(); handler.post { showWeather() } }
@@ -168,9 +199,12 @@ class HomeActivity : Activity() {
     }
 
     override fun onPause() {
+        resumed = false
         CandyService.ownScreen(false)
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(nowTick)
         handler.removeCallbacks(network)
+        handler.removeCallbacks(smartHome)
         handler.removeCallbacks(departures)
         super.onPause()
     }
@@ -200,7 +234,7 @@ class HomeActivity : Activity() {
         override fun run() {
             val now = Calendar.getInstance()
             clock.text = DateFormat.format("HH:mm", now)
-            greeting.text = DateFormat.format("EEEE, d MMMM", now)
+            greeting.text = DateFormat.format("EEE d MMM", now)
             // India time for family, as a quiet second line: "India" muted, the time in white.
             val india = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"))
             date.text = android.text.SpannableStringBuilder("India   ").apply {
@@ -208,6 +242,7 @@ class HomeActivity : Activity() {
                 append(String.format(Locale.ROOT, "%02d:%02d", india.hour, india.minute))
                 setSpan(android.text.style.ForegroundColorSpan(TEXT), start, length, 0)
             }
+            showTimers()
             handler.postDelayed(this, 60_000L - now.get(Calendar.SECOND) * 1000L)
         }
     }
@@ -215,7 +250,8 @@ class HomeActivity : Activity() {
     private fun showWeather() {
         val text = weather.text
         weatherChip.visibility = if (text == null) View.GONE else View.VISIBLE
-        weatherChip.text = text
+        // Just the temperature and town up here: the day's high and low crowded the top bar.
+        weatherChip.text = text?.replace(Regex("\\s*↑\\S+\\s*↓\\S+"), "")
         weatherChip.setCompoundDrawablesRelativeWithIntrinsicBounds(weather.icon, 0, 0, 0)
     }
 
@@ -273,22 +309,32 @@ class HomeActivity : Activity() {
         }, delayMs)
     }
 
+    /** A shield and a switch: mint and on to the right while connected, pink and off when not. */
     private fun renderVpn() {
-        vpnChip.text = when {
-            // Just on/off: the colour says whether it's in the expected country.
-            !vpnOn -> "VPN off · Reconnect"
-            else -> "VPN on"
-        }
         // Mint in the expected country, lemon anywhere else, pink when off.
-        // Dark text on the white focused chip.
         val color = when {
             !vpnOn -> PINK_TEXT
             vpnCountry.isNotEmpty() && !vpnInPlace -> LEMON_TEXT
             else -> MINT_TEXT
         }
-        val colors = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(PLUM, color))
-        vpnChip.setTextColor(colors)
-        vpnChip.compoundDrawableTintList = colors
+        vpnChip.text = ""
+        vpnChip.contentDescription = if (vpnOn) "VPN on" else "VPN off, press to reconnect"
+        val shield = getDrawable(R.drawable.ic_shield)!!.mutate().apply {
+            setTintList(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(PLUM, color)))
+            setBounds(0, 0, dp(22), dp(22))
+        }
+        val track = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat(); setColor(if (vpnOn) color else 0xFF8E7AA8.toInt())
+        }
+        val thumb = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0xFFFFFFFF.toInt()) }
+        val toggle = android.graphics.drawable.LayerDrawable(arrayOf(track, thumb)).apply {
+            val w = dp(34); val h = dp(20); val k = dp(16); val pad = dp(2)
+            setLayerInset(1, if (vpnOn) w - k - pad else pad, pad, if (vpnOn) pad else w - k - pad, pad)
+            setBounds(0, 0, w, h)
+        }
+        vpnChip.compoundDrawableTintList = null
+        vpnChip.setCompoundDrawablesRelative(shield, null, toggle, null)
+        vpnChip.isSelected = vpnOn
     }
 
     private fun openVpn(reconnect: Boolean) {
@@ -311,12 +357,12 @@ class HomeActivity : Activity() {
         handler.post {
             browserStats = s
             showContinue(items)
-            showPills()
+            showToday()
         }
     }
 
     private fun showContinue(items: List<Resume>) {
-        val key = items.joinToString("|") { "${it.pkg}/${it.title}/${it.episode}/${it.at}/${it.progress}" }
+        val key = items.joinToString("|") { "${it.pkg}/${it.title}/${it.episode}/${it.at}/${it.progress}/${it.next}" }
         if (key == resumeKey) return
         resumeKey = key
         val hadFocus = hero.hasFocus() || continueRow.hasFocus()
@@ -336,93 +382,135 @@ class HomeActivity : Activity() {
         hero.visibility = View.VISIBLE
         findViewById<TextView>(R.id.hero_kicker).text = "CONTINUE ON ${r.app.uppercase(Locale.getDefault())}"
         findViewById<TextView>(R.id.hero_title).text = r.title
+        // Resume only when we know where you were; otherwise the app or site picks up (and knows if it's finished).
+        findViewById<TextView>(R.id.hero_action).text = when {
+            r.next -> "Next episode"
+            r.progress in 0f..0.92f -> "Resume"
+            else -> "Continue"
+        }
         findViewById<TextView>(R.id.hero_sub).text = listOf(r.episode, r.meta).filter { it.isNotEmpty() }.joinToString("  ·  ")
         val img = findViewById<ImageView>(R.id.hero_img)
         img.setImageDrawable(null)
-        if (r.picture.isNotEmpty()) Images.load(r.picture, img)
+        if (r.picture.isNotEmpty()) Images.load(r.picture, img, maxW = 940)
         val bar = findViewById<View>(R.id.hero_progress)
         bar.visibility = if (r.progress >= 0) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.hero_progress_fill).layoutParams.width = (dp(150) * r.progress.coerceAtLeast(0f)).toInt()
+        findViewById<View>(R.id.hero_progress_fill).layoutParams.width = (dp(110) * r.progress.coerceAtLeast(0f)).toInt()
         hero.setOnClickListener { launch(r.intent) }
     }
 
+    /**
+     * The poster alone (posters already carry the title in their artwork), with the progress bar;
+     * title and episode sit underneath, outside the cached card, brightening when focused.
+     */
     private fun continueCard(r: Resume, index: Int): View {
         val card = tile(CARD_W, CARD_H, GLASS)
-        // Without a picture (or if it won't load): the app's icon on glass.
+        (card.layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+        // Without a picture (or if it won't load): the app's icon.
         val appIcon = {
             runCatching { packageManager.getApplicationIcon(r.pkg) }.getOrNull()?.let { icon ->
                 card.addView(ImageView(this).apply { setImageDrawable(icon); alpha = 0.9f },
-                    0, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = dp(18) })
+                    0, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
             }
             Unit
         }
         if (r.picture.isNotEmpty()) {
             val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
             card.addView(img, FrameLayout.LayoutParams(-1, -1))
-            Images.load(r.picture, img) { card.removeView(img); appIcon() }
+            Images.load(r.picture, img) { card.inner.removeView(img); appIcon() }
         } else appIcon()
-        card.addView(View(this).apply { setBackgroundResource(R.drawable.scrim) },
-            FrameLayout.LayoutParams(-1, dp(88), Gravity.BOTTOM))
-
-        val text = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, dp(12), dp(10))
-        }
-        text.addView(label(r.title, 16f, TEXT, bold = true))
-        if (r.episode.isNotEmpty()) text.addView(label(r.episode, 12f, TEXT))
-        text.addView(label(listOf(r.app, r.meta).filter { it.isNotEmpty() }.joinToString(" · "), 12f, MUTED))
-        card.addView(text, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         if (r.progress >= 0) {
+            card.addView(View(this).apply { setBackgroundColor(0x66000000) }, FrameLayout.LayoutParams(-1, dp(4), Gravity.BOTTOM))
             card.addView(View(this).apply { setBackgroundResource(R.drawable.progress_fill) },
                 FrameLayout.LayoutParams((dp(CARD_W) * r.progress).toInt(), dp(4), Gravity.BOTTOM))
         }
         card.contentDescription = r.title
         card.setOnClickListener { launch(r.intent) }
-        return card
-    }
 
-    private data class Pill(val icon: Int, val tint: Int, val value: String, val what: String)
-
-    /** The headline stats under the featured card. */
-    private fun showPills() {
-        val st = screenTime
-        val s = browserStats
-        val pm = packageManager
-        val pills = listOfNotNull(
-            st?.let { Pill(R.drawable.ic_film, PINK_TEXT, hours(it.todayMs), "watching today") },
-            st?.takeIf { it.idleTodayMs >= 60_000 }?.let { Pill(R.drawable.ic_clock, MUTED, hours(it.idleTodayMs), "idle") },
-            st?.top?.firstOrNull()?.let { (pkg, ms) ->
-                val name = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-                Pill(R.drawable.ic_award, LEMON_TEXT, name, "${hours(ms)} this week")
-            },
-            s?.optString("topLang")?.takeIf { it.isNotEmpty() }?.let { Pill(R.drawable.ic_globe, MINT_TEXT, it, "mostly") },
-        )
-        val box = findViewById<LinearLayout>(R.id.pills)
-        box.removeAllViews()
-        pills.take(3).forEach { (icon, tint, value, what) ->
-            val text = android.text.SpannableStringBuilder().apply {
-                val start = length
-                append(value)
-                setSpan(android.text.style.StyleSpan(Typeface.BOLD), start, length, 0)
-                append("  ")
-                val mutedStart = length
-                append(what)
-                setSpan(android.text.style.ForegroundColorSpan(MUTED), mutedStart, length, 0)
-            }
-            box.addView(TextView(this).apply {
-                this.text = text
-                textSize = 15f
-                setTextColor(TEXT)
-                setBackgroundResource(R.drawable.pill)
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), 0, dp(18), 0)
-                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
-                compoundDrawableTintList = ColorStateList.valueOf(tint)
-                compoundDrawablePadding = dp(10)
-                isSingleLine = true
-            }, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(12) })
+        val caption = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(10), dp(2), 0)
+            alpha = CAPTION_DIM
+        }
+        caption.addView(label(r.title, 15f, TEXT).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
+        caption.addView(label(listOf(r.episode, r.app).filter { it.isNotEmpty() }.joinToString(" · "), 13f, MUTED))
+        card.setOnFocusChangeListener { v, has ->
+            Card.grow(v, has, 1.06f)
+            caption.animate().alpha(if (has) 1f else CAPTION_DIM).setDuration(180).start()
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            addView(card)
+            addView(caption, LinearLayout.LayoutParams(dp(CARD_W), -2))
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(16) }
         }
     }
+
+    /**
+     * The Today widget: time on the TV today, idle time, then the apps it went to (music counted
+     * by listening time, as Android's screen time misses it in the background).
+     */
+    private fun showToday() {
+        val st = screenTime
+        val slot = findViewById<FrameLayout>(R.id.today_slot)
+        if (st == null) { slot.visibility = View.GONE; return }
+        val listening = Listening.today(this)
+        val screen = st.todayTop.toMap()
+        val apps = (screen.keys + listening.keys).map { pkg ->
+            val heard = listening[pkg] ?: 0L
+            val seen = screen[pkg] ?: 0L
+            if (heard - seen > 5 * 60_000) Triple(pkg, heard, true) else Triple(pkg, seen, false)
+        }.filter { it.second >= 60_000 && packageManager.getLeanbackLaunchIntentForPackage(it.first) != null }
+            .sortedByDescending { it.second }.take(2)
+        val key = "${hours(st.todayMs)}|${hours(st.idleTodayMs)}|" + apps.joinToString { "${it.first}${hours(it.second)}${it.third}" }
+        if (slot.tag == key) return
+        slot.tag = key
+        val hadFocus = slot.hasFocus()
+        slot.removeAllViews()
+        slot.visibility = View.VISIBLE
+        val card = Card(this, 20f, R.drawable.hero_ring, 1.04f)
+        card.inner.background = getDrawable(R.drawable.hero_bg)
+        card.contentDescription = "Today: ${hours(st.todayMs)} on the TV"
+        card.setOnClickListener { showScreenTimeSection() }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(6)) }
+        box.addView(label("TODAY", 10f, GOLD).apply { letterSpacing = 0.14f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) })
+        box.addView(label(hours(st.todayMs), 21f, TEXT).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); setPadding(0, dp(2), 0, 0) })
+        box.addView(label(if (st.idleTodayMs >= 60_000) "on the TV · ${hours(st.idleTodayMs)} idle" else "on the TV", 11f, MUTED))
+        val best = apps.firstOrNull()?.second ?: 1L
+        apps.forEach { (pkg, ms, heard) ->
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(5), 0, 0) }
+            row.addView(ImageView(this).apply {
+                runCatching { setImageDrawable(packageManager.getApplicationIcon(pkg)) }
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(5).toFloat())
+                }
+                clipToOutline = true
+            }, LinearLayout.LayoutParams(dp(18), dp(18)))
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+            val line = LinearLayout(this)
+            line.addView(label(appLabel(pkg) + if (heard) " ♪" else "", 11f, TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+            line.addView(label(hours(ms), 11f, MUTED))
+            col.addView(line)
+            // A thin bar against the most used app, like a phone's screen-time widget.
+            col.addView(View(this).apply { setBackgroundResource(R.drawable.progress_fill) },
+                LinearLayout.LayoutParams((dp(110) * (ms.toFloat() / best)).toInt().coerceAtLeast(dp(4)), dp(3)).apply { topMargin = dp(3) })
+            row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+            box.addView(row)
+        }
+        card.addView(box, FrameLayout.LayoutParams(-1, -1))
+        slot.addView(card, FrameLayout.LayoutParams(-1, -1))
+        if (hadFocus) card.requestFocus()
+    }
+
+    /** OK on Today: down to the full screen-time row. */
+    private fun showScreenTimeSection() {
+        (timeRow.getChildAt(0) ?: return).requestFocus()
+    }
+
+    private fun appLabel(pkg: String) = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
 
     // ---------------------------------------------------------------- apps
 
@@ -474,7 +562,7 @@ class HomeActivity : Activity() {
         val apps = appPackages
         thread {
             val st = ScreenTime.load(this, apps)
-            handler.post { screenTime = st; showScreenTime(); showPills() }
+            handler.post { screenTime = st; showScreenTime(); showToday() }
         }
     }
 
@@ -495,7 +583,7 @@ class HomeActivity : Activity() {
     /** First card: today and this week, all apps together. */
     private fun summaryCard(st: ScreenTime): View {
         val card = tile(SUMMARY_W, APP_H, 0)
-        card.background = getDrawable(R.drawable.summary_bg)
+        card.inner.background = getDrawable(R.drawable.summary_bg)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(18), 0, dp(18), 0)
@@ -524,7 +612,7 @@ class HomeActivity : Activity() {
         }
         card.addView(View(this).apply { setBackgroundResource(R.drawable.scrim) },
             FrameLayout.LayoutParams(-1, dp(46), Gravity.BOTTOM))
-        card.addView(label("#${rank + 1}   ${hours(ms)}", 13f, TEXT, bold = true),
+        card.addView(label(hours(ms), 13f, TEXT, bold = true),
             FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply {
                 leftMargin = dp(10); bottomMargin = dp(9)
             })
@@ -562,47 +650,204 @@ class HomeActivity : Activity() {
 
     private var depShown = ""
 
+    /**
+     * The Departures widget answers "do I need to leave now, and for which train?": one large
+     * departure (your planned train, else the next you can make) with how long until you must
+     * leave, then the next two in compact rows.
+     */
     private fun showDepartures(stop: Departures.Stop?, deps: List<Departures.Dep>?) {
-        if (stop == null || deps == null) { depSection.visibility = View.GONE; depShown = ""; return }
-        val plan0 = Plan.get(this)
-        val key = "${stop.id}|${System.currentTimeMillis() / 60_000}|${plan0?.toJson()}|" +
+        if (stop == null || deps == null) { depSlot.visibility = View.GONE; depShown = ""; return }
+        val plan = Plan.get(this)
+        val key = "${stop.id}|${System.currentTimeMillis() / 60_000}|${plan?.toJson()}|" +
             deps.take(8).joinToString { "${it.line}${it.planned}${it.expected}${it.cancelled}" }
         if (key == depShown) return
         depShown = key
-        depSection.visibility = View.VISIBLE
-        depTitle.text = "Departures · ${stop.name}"
-        depRows.removeAllViews()
-        val plan = Plan.get(this)
-        if (plan != null) {
-            val inMin = Math.ceil((plan.leaveAt - System.currentTimeMillis() / 1000) / 60.0).toInt()
-            val when_ = when {
-                plan.missed -> "already left at " + DepartureRows.HHMM.format(java.time.Instant.ofEpochSecond(plan.departs))
-                plan.leaving -> "· on your way"
-                plan.cancelled -> "is cancelled"
-                DepartureRows.urgency(plan.leaveAt) == DepartureRows.Urgency.MISSED -> "· too late to walk there now"
-                inMin > 0 -> "· leave home at " + DepartureRows.HHMM.format(java.time.Instant.ofEpochSecond(plan.leaveAt)) + " (in $inMin min)"
-                else -> "· leave now!"
+        val hadFocus = depSlot.hasFocus()
+        depSlot.removeAllViews()
+        depSlot.visibility = View.VISIBLE
+        val card = Card(this, 20f, R.drawable.hero_ring, 1.03f)
+        card.inner.background = getDrawable(R.drawable.hero_bg)
+        card.contentDescription = "Departures from ${stop.name}"
+        card.setOnClickListener { startActivity(Intent(this, DeparturesActivity::class.java)) }
+
+        val walk = Plan.walkMin(stop.metres)
+        val usable = deps.filter { DepartureRows.urgency(leaveAt(it, walk)) != DepartureRows.Urgency.MISSED }
+        val planned = plan?.let { p -> usable.firstOrNull { p.matches(it) } }
+        val hero = planned ?: usable.firstOrNull { !it.cancelled }
+        val rest = usable.filter { it !== hero }.take(2)
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)) }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(label((if (planned != null) "YOUR TRAIN · " else "DEPARTURES · ") + stop.name.uppercase(Locale.getDefault()), 9f, GOLD, bold = true).apply {
+            letterSpacing = 0.1f
+            if (planned != null) { setCompoundDrawablesRelative(icon(R.drawable.ic_bell, 10, GOLD), null, null, null); compoundDrawablePadding = dp(4) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(label("$walk min walk", 9f, MUTED).apply {
+            setCompoundDrawablesRelative(icon(R.drawable.ic_walk, 10, MUTED), null, null, null); compoundDrawablePadding = dp(3)
+        })
+        box.addView(head, LinearLayout.LayoutParams(-1, dp(14)))
+        if (hero == null) {
+            box.addView(label("No departures in the next 60 min", 13f, MUTED).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            box.addView(depHero(hero, walk, planned != null), LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(4) })
+            // Only the top train sits on a band; the others are plain rows under it.
+            rest.forEachIndexed { i, d ->
+                // A faint dotted line between the rows (its pixel comes out of the gap above).
+                if (i > 0) box.addView(Dots(this), LinearLayout.LayoutParams(-1, dp(2)).apply { marginStart = dp(10); marginEnd = dp(10) })
+                box.addView(depRow(d, walk), LinearLayout.LayoutParams(-1, dp(22)).apply { if (i == 0) topMargin = dp(2) })
             }
-            depRows.addView(label("Your ${plan.noun} ${plan.line} to ${DepartureRows.place(plan.destination)} $when_", 16f,
-                if (plan.cancelled || plan.missed) PINK_TEXT else MINT_TEXT, bold = true).apply {
-                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_bell, 0, 0, 0)
-                compoundDrawableTintList = ColorStateList.valueOf(if (plan.cancelled || plan.missed) PINK_TEXT else MINT_TEXT)
-                compoundDrawablePadding = dp(10); setPadding(dp(10), dp(4), 0, dp(6))
+        }
+        card.addView(box, FrameLayout.LayoutParams(-1, -1))
+        depSlot.addView(card, FrameLayout.LayoutParams(-1, -1))
+        if (hadFocus) card.requestFocus()
+    }
+
+    private fun leaveAt(d: Departures.Dep, walkMin: Int) = d.time.epochSecond - (walkMin + Plan.SPARE_MIN) * 60L
+    private fun minutesTo(epochSec: Long) = Math.ceil((epochSec - System.currentTimeMillis() / 1000) / 60.0).toInt()
+
+    private fun urgencyColor(u: DepartureRows.Urgency) = when (u) {
+        DepartureRows.Urgency.RELAXED -> MINT_TEXT
+        DepartureRows.Urgency.SOON -> LEMON_TEXT
+        else -> ORANGE
+    }
+
+    private fun icon(res: Int, sizeDp: Int, tint: Int) = getDrawable(res)!!.mutate().apply { setTint(tint); setBounds(0, 0, dp(sizeDp), dp(sizeDp)) }
+
+    /** S6 / S11 / 120 on the line's colour. */
+    private fun lineBadge(d: Departures.Dep, wDp: Int, hDp: Int, sp: Float): View {
+        val mode = DepartureRows.mode(d.product)
+        return label(d.line, sp, if (mode == DepartureRows.Mode.BUS) TEXT else PLUM, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(if (hDp > 16) 6 else 5).toFloat(); setColor(mode.color) }
+            layoutParams = LinearLayout.LayoutParams(dp(wDp), dp(hDp)).apply { marginEnd = dp(6) }
+        }
+    }
+
+    /** The departure time, and the delay small and raised in a fixed slot so times stay in a column. */
+    private fun departsView(d: Departures.Dep, sp: Float, delaySp: Float, slotDp: Int): View {
+        val box = LinearLayout(this).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        box.addView(label(DepartureRows.HHMM.format(d.planned), sp, TEXT, bold = sp > 14).apply { fontFeatureSettings = "tnum" })
+        val delay = d.delayMin?.takeIf { it > 0 }
+        box.addView(label(delay?.let { "+$it" } ?: "", delaySp, if ((delay ?: 0) >= 5) ORANGE else LEMON_TEXT, bold = true).apply {
+            gravity = Gravity.START or Gravity.TOP; includeFontPadding = false; setPadding(dp(1), 0, 0, 0)
+        }, LinearLayout.LayoutParams(dp(slotDp), (sp * 1.35f * resources.displayMetrics.scaledDensity).toInt()))
+        return box
+    }
+
+    /** The one to act on: "Leave in 4 min" (or GO NOW), line and destination, leave-by time, departure and platform. */
+    private fun depHero(d: Departures.Dep, walkMin: Int, planned: Boolean): View {
+        val leave = leaveAt(d, walkMin)
+        val urgency = DepartureRows.urgency(leave)
+        val color = urgencyColor(urgency)
+        val goNow = urgency == DepartureRows.Urgency.GO_NOW
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), 0, dp(10), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(if (goNow) 0x26FF9F5A else 0x14FFFFFF)
+            }
+        }
+        // Your planned train: a thin gold bar on the left.
+        if (planned) row.addView(View(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(GOLD) }
+        }, LinearLayout.LayoutParams(dp(3), dp(28)).apply { marginEnd = dp(7); marginStart = -dp(4) })
+        // A: how long until you must leave.
+        val a: View = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label(if (goNow) "Leave" else "Leave in", 10f, MUTED).apply { includeFontPadding = false })
+            if (goNow) { addView(label("now", 20f, ORANGE, bold = true).apply { includeFontPadding = false }); return@apply }
+            val n = minutesTo(leave)
+            addView(TextView(this@HomeActivity).apply {
+                includeFontPadding = false
+                fontFeatureSettings = "tnum"
+                setTextColor(color)
+                text = android.text.SpannableStringBuilder().apply {
+                    append("$n"); setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(20, true), 0, length, 0)
+                    val st = length; append(" min"); setSpan(android.text.style.AbsoluteSizeSpan(12, true), st, length, 0)
+                }
             })
         }
-        if (deps.isEmpty()) depRows.addView(label("No departures in the next while", 15f, MUTED))
-        // Only what you can still make on foot, soonest first.
-        val walk = Plan.walkMin(stop.metres)
-        depRows.addView(DepartureRows.header(this, 1f))
-        deps.filter { DepartureRows.urgency(it.time.epochSecond - (walk + Plan.SPARE_MIN) * 60L) != DepartureRows.Urgency.MISSED }
-            .take(4).forEach { depRows.addView(DepartureRows.row(this, it, scale = 1f, walkMin = walk,
-                planned = plan != null && plan.stopId == stop.id && plan.matches(it)),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) }) }
+        row.addView(FrameLayout(this).apply { addView(a) }, LinearLayout.LayoutParams(dp(76), -2).apply { marginEnd = dp(8) })
+        // B: line and destination, and the clock time to leave by.
+        val b = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        top.addView(lineBadge(d, 30, 18, 11f))
+        top.addView(label(DepartureRows.place(d.destination), 15f, TEXT).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) },
+            LinearLayout.LayoutParams(0, -2, 1f))
+        b.addView(top)
+        b.addView(TextView(this).apply {
+            textSize = 10f; setTextColor(MUTED); isSingleLine = true
+            text = android.text.SpannableStringBuilder("Leave by ").apply {
+                val st = length; append(DepartureRows.HHMM.format(java.time.Instant.ofEpochSecond(leave)))
+                setSpan(android.text.style.ForegroundColorSpan(color), st, length, 0)
+                if (d.platform.isNotEmpty()) append("  ·  Platform ${d.platform}")
+            }
+        })
+        row.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+        // C: departure time and platform.
+        row.addView(departsView(d, 18f, 9f, 18), LinearLayout.LayoutParams(dp(76), -2).apply { marginStart = dp(8) })
+        return row
+    }
+
+    /** A compact row: "9 min   [S11] Neuss   13:52⁺⁹" (cancelled: dimmed and struck through). */
+    private fun depRow(d: Departures.Dep, walkMin: Int): View {
+        val leave = leaveAt(d, walkMin)
+        val urgency = DepartureRows.urgency(leave)
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, dp(10), 0) }
+        val n = minutesTo(leave)
+        row.addView(label(when {
+            d.cancelled -> "—"
+            urgency == DepartureRows.Urgency.GO_NOW || n <= 0 -> "now"
+            else -> "$n min"
+        }, 13f, if (d.cancelled) MUTED else urgencyColor(urgency), bold = true).apply { fontFeatureSettings = "tnum" },
+            LinearLayout.LayoutParams(dp(76), -2).apply { marginEnd = dp(8) })
+        row.addView(lineBadge(d, 28, 16, 10f))
+        row.addView(label(DepartureRows.place(d.destination), 13f, TEXT).apply {
+            if (d.cancelled) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(if (d.cancelled) label("cancelled", 11f, PINK_TEXT).apply { gravity = Gravity.END }
+            else departsView(d, 13f, 8f, 18), LinearLayout.LayoutParams(dp(76), -2).apply { marginStart = dp(8) })
+        if (d.cancelled) row.alpha = 0.45f
+        return row
     }
 
     // ---------------------------------------------------------------- home network
 
     /** Speed every 30 s while Candy is on screen; the device count every few minutes (it's ~100 calls). */
+    /** Smart-home device states every 2 min while on screen (several network probes). */
+    private val smartHome = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            handler.postDelayed(this, 120_000)
+            if (!smartBusy.compareAndSet(false, true)) return
+            thread {
+                try {
+                    val states = SmartHome.scan(this@HomeActivity)
+                    handler.post { showSmart(states) }
+                } finally { smartBusy.set(false) }
+            }
+        }
+    }
+
+    private fun showSmart(states: List<SmartHome.Status>) {
+        if (states.isEmpty()) { smartSection.visibility = View.GONE; return }
+        smartSection.visibility = View.VISIBLE
+        smartSummary.removeAllViews()
+        // One chip per room: the room, and how many of its devices are on.
+        states.groupBy { it.thing.room }.entries.take(4).forEach { (room, items) ->
+            val on = items.count { it.state == SmartHome.State.ON || it.state == SmartHome.State.PLAYING }
+            val chip = label("$room  $on/${items.size} on", 15f, if (on > 0) MINT_TEXT else MUTED, bold = true).apply {
+                setBackgroundResource(R.drawable.pill)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(8), dp(18), dp(8))
+            }
+            smartSummary.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(12) })
+        }
+    }
+
     private val network = object : Runnable {
         override fun run() {
             handler.removeCallbacks(this)
@@ -682,6 +927,142 @@ class HomeActivity : Activity() {
         return card
     }
 
+    // ---------------------------------------------------------------- now playing
+
+    private val sessionsChanged = android.media.session.MediaSessionManager.OnActiveSessionsChangedListener {
+        followMedia(NowPlaying.pick(this))
+    }
+
+    private val mediaCallback = object : android.media.session.MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: android.media.session.PlaybackState?) = showNow()
+        override fun onMetadataChanged(metadata: android.media.MediaMetadata?) = showNow()
+        override fun onSessionDestroyed() = followMedia(NowPlaying.pick(this@HomeActivity))
+    }
+
+    /** Switches the card to another app's session (or none). */
+    private fun followMedia(m: android.media.session.MediaController?) {
+        if (m?.sessionToken != media?.sessionToken) {
+            media?.unregisterCallback(mediaCallback)
+            media = m
+            m?.registerCallback(mediaCallback, handler)
+        }
+        showNow()
+    }
+
+    private fun showNow() {
+        val m = media?.takeIf { NowPlaying.title(it).isNotEmpty() }
+        val show = m != null
+        if (show != (now.visibility == View.VISIBLE)) {
+            val hadFocus = now.hasFocus()
+            now.visibility = if (show) View.VISIBLE else View.GONE
+            if (hadFocus || currentFocus == null) focusFirst()
+        }
+        handler.removeCallbacks(nowTick)
+        if (m == null) return
+        val playing = NowPlaying.isPlaying(m)
+        val app = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(m.packageName, 0)).toString() }
+            .getOrDefault("")
+        setIfChanged(R.id.now_kicker, (if (app.isNotEmpty()) app.uppercase(Locale.getDefault()) + "\n" else "") +
+            (if (playing) "PLAYING" else "PAUSED"))
+        setIfChanged(R.id.now_title, NowPlaying.title(m))
+        setIfChanged(R.id.now_artist, NowPlaying.artist(m))
+        nowPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        val art = findViewById<ImageView>(R.id.now_art)
+        val bmp = NowPlaying.art(m)
+        val key = bmp?.let { "bmp:${it.generationId}:${NowPlaying.title(m)}" } ?: NowPlaying.artUri(m) ?: ""
+        if (key != mediaArt) {
+            mediaArt = key
+            art.tag = null
+            art.setImageDrawable(null)
+            when {
+                bmp != null -> { art.setImageBitmap(bmp); tintNow(bmp) }
+                key.isNotEmpty() -> Images.load(key, art, maxW = 200)
+                else -> runCatching { art.setImageDrawable(packageManager.getApplicationIcon(m.packageName)) }
+            }
+        }
+        nowTick.run()
+    }
+
+    /** The card takes on the cover's colour, darkened so white text stays readable. */
+    private fun tintNow(bmp: android.graphics.Bitmap) {
+        val avg = runCatching { android.graphics.Bitmap.createScaledBitmap(bmp, 1, 1, true).getPixel(0, 0) }.getOrNull() ?: return
+        fun mix(c: Int, base: Int, t: Float) = (c * t + base * (1 - t)).toInt()
+        val r = android.graphics.Color.red(avg); val g = android.graphics.Color.green(avg); val b = android.graphics.Color.blue(avg)
+        val start = android.graphics.Color.rgb(mix(r, 0x3B, 0.45f), mix(g, 0x14, 0.45f), mix(b, 0x66, 0.45f))
+        val end = android.graphics.Color.rgb(mix(r, 0x24, 0.2f), mix(g, 0x10, 0.2f), mix(b, 0x40, 0.2f))
+        now.background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(start, end),
+        ).apply { cornerRadius = dp(20).toFloat() }
+    }
+
+    /** The progress bar and times, every second while a song plays and Candy is on screen. */
+    private val nowTick = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            val m = media ?: return
+            val len = NowPlaying.durationMs(m)
+            val pos = NowPlaying.positionMs(m).coerceIn(0, if (len > 0) len else Long.MAX_VALUE)
+            findViewById<View>(R.id.now_fill).apply { pivotX = 0f; scaleX = if (len > 0) pos.toFloat() / len else 0f }
+            setIfChanged(R.id.now_pos, if (len > 0) mmss(pos) else "")
+            setIfChanged(R.id.now_len, if (len > 0) mmss(len) else "")
+            if (resumed && NowPlaying.isPlaying(m)) handler.postDelayed(this, 1000)
+        }
+    }
+
+    /** Unchanged text isn't set again: each set can re-measure the whole page. */
+    private fun setIfChanged(id: Int, text: CharSequence) {
+        val v = findViewById<TextView>(id)
+        if (v.text.toString() != text.toString()) v.text = text
+    }
+
+    private fun mmss(ms: Long) = String.format(Locale.ROOT, "%d:%02d", ms / 60_000, ms / 1000 % 60)
+
+    // ---------------------------------------------------------------- timers (top-bar buttons)
+
+    /** A round icon; while running, a pill with the time left in its colour. */
+    private fun showTimers() {
+        if (!::timerBtn.isInitialized) return
+        listOf(timerBtn to Timers.TIMER, sleepBtn to Timers.SLEEP).forEach { (btn, kind) ->
+            val left = Timers.endsAt(this, kind)?.let { ((it - System.currentTimeMillis() + 59_999) / 60_000).toInt() }
+            val text = left?.let { if (it < 60) "$it min" else "${it / 60} h ${it % 60}" } ?: ""
+            if (btn.text.toString() == text) return@forEach
+            btn.text = text
+            btn.compoundDrawablePadding = if (text.isEmpty()) 0 else dp(8)
+            btn.setPaddingRelative(dp(12), 0, dp(if (text.isEmpty()) 12 else 16), 0)
+            val tint = if (text.isEmpty()) TEXT else if (kind == Timers.SLEEP) LILAC_TEXT else LEMON_TEXT
+            val colors = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(PLUM, tint))
+            btn.setTextColor(colors)
+            btn.compoundDrawableTintList = colors
+        }
+    }
+
+    private fun timerPressed(kind: Int) {
+        if (Timers.endsAt(this, kind) != null) { runningTimer(kind); return }
+        if (kind == Timers.TIMER) pickMinutes("Timer", listOf(5, 10, 15, 20, 30, 45, 60)) { Timers.start(this, kind, it); showTimers() }
+        else pickMinutes("Sleep timer: pause and turn the TV off in", listOf(15, 30, 45, 60, 90, 120)) { Timers.start(this, kind, it); showTimers() }
+    }
+
+    private fun pickMinutes(title: String, options: List<Int>, start: (Int) -> Unit) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setItems(options.map { if (it < 60 || it % 60 != 0) "$it minutes" else if (it == 60) "1 hour" else "${it / 60} hours" }
+                .toTypedArray()) { _, i -> start(options[i]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun runningTimer(kind: Int) {
+        val more = if (kind == Timers.SLEEP) 15 else 5
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle((if (kind == Timers.SLEEP) "Sleep timer" else "Timer") + ": " + Timers.left(this, kind))
+            .setItems(arrayOf("$more more minutes", "Stop the timer")) { _, i ->
+                if (i == 0) Timers.extend(this, kind, more) else Timers.cancel(this, kind)
+                showTimers()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     // ---------------------------------------------------------------- smooth focus
 
     /**
@@ -721,26 +1102,10 @@ class HomeActivity : Activity() {
 
     // ---------------------------------------------------------------- shared bits
 
-    /** A rounded, focusable card that grows a little and gets a white ring when focused. */
-    private fun tile(wDp: Int, hDp: Int, color: Int) = FrameLayout(this).apply {
-        layoutParams = LinearLayout.LayoutParams(dp(wDp), dp(hDp)).apply { marginEnd = dp(18) }
-        background = ColorDrawable(color)
-        foreground = getDrawable(R.drawable.tile_ring)
-        isFocusable = true
-        isClickable = true
-        outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) =
-                outline.setRoundRect(0, 0, view.width, view.height, dp(16).toFloat())
-        }
-        clipToOutline = true
-        // Drawn once into a cached texture: scrolling then moves finished cards instead of
-        // re-drawing poster, scrim and text on the weak GPU every frame (measured).
-        setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        setOnFocusChangeListener { v, has ->
-            val s = if (has) FOCUS_SCALE else 1f
-            // Scale only: shadows and offscreen layers cost too much on this GPU (measured).
-            v.animate().scaleX(s).scaleY(s).setInterpolator(LIFT).setDuration(if (has) 220 else 160).start()
-        }
+    /** A rounded, focusable card (see Card.kt): the ring and grow-on-focus never redraw its content. */
+    private fun tile(wDp: Int, hDp: Int, color: Int) = Card(this, 12f).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(wDp), dp(hDp)).apply { marginEnd = dp(16) }
+        inner.background = ColorDrawable(color)
     }
 
     private fun label(text: String, sp: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
@@ -754,6 +1119,7 @@ class HomeActivity : Activity() {
 
     private fun focusFirst() {
         if (hero.visibility == View.VISIBLE) { hero.requestFocus(); return }
+        if (now.visibility == View.VISIBLE) { nowPlay.requestFocus(); return }
         val first = (if (continueRow.childCount > 0) continueRow else appsRow).getChildAt(0)
         first?.requestFocus()
     }
@@ -803,12 +1169,11 @@ class HomeActivity : Activity() {
 
         private const val CARD_W = 248
         private const val CARD_H = 140
+        private const val CAPTION_DIM = 0.6f
         private const val APP_W = 176
         private const val APP_H = 99
         private const val SUMMARY_W = 230
         private const val TOP_APPS = 5
-        private const val FOCUS_SCALE = 1.1f
-        private val LIFT = android.view.animation.DecelerateInterpolator(2f)
         private const val MINT = 0xFF5CF2C8.toInt()
 
         private const val TEXT = 0xFFFFF6FB.toInt()
@@ -818,7 +1183,11 @@ class HomeActivity : Activity() {
         private const val PINK_TEXT = 0xFFFF7DBA.toInt()
         private const val LEMON_TEXT = 0xFFFFE45C.toInt()
         private const val SKY_TEXT = 0xFF5CC8FF.toInt()
-        private const val GLASS = 0x26FFFFFF
+        private const val LILAC_TEXT = 0xFFB79CFF.toInt()
+        private const val GOLD = 0xFFF2C879.toInt()
+        private const val ORANGE = 0xFFFF9F5A.toInt()
+        /** Opaque surface (see-through glass cost blending on large areas). */
+        private const val GLASS = 0xFF2A1745.toInt()
         private const val DEVICES_REFRESH_MS = 3 * 60 * 1000L
         /** Tile colours behind posters while they load, and behind apps without a banner. */
         private val PALETTE = intArrayOf(

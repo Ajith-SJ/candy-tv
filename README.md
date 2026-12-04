@@ -61,8 +61,18 @@ To build from source instead, see [Build](#build).
 
 ## Candy, the home screen
 
-- **Featured "continue watching"** from apps that share it with Android TV (Prime Video, ZDF,
-  …) and from titles watched in Internet.
+- **A widget row at the top**, like a phone's home screen:
+  - **Continue watching**, large: from apps that share it with Android TV (Prime Video, ZDF, …)
+    and from titles watched in Internet. Finished episodes say *Next episode*; partly watched ones
+    *Resume* with a progress bar.
+  - **Now playing** while music plays (Spotify, YouTube Music…): cover, song, ⏮ ⏯ ⏭.
+  - **Today**: time on the TV, idle time, and the apps it went to (music counted by listening
+    time, which Android's screen time misses).
+  - **Departures**: the next train to catch, *Leave in 4 min* / *Leave now*, then two more.
+- **Round buttons in the top bar**: VPN on/off switch, a timer that rings over whatever is
+  playing, a sleep timer (pauses playback, then turns the TV off), TV off, and settings.
+- **Soundbar volume, on screen**: if your soundbar has Chromecast built in (e.g. Samsung
+  Q-series), a card shows its real level (*24 / 100*) whenever it changes, over any app.
 - **Your apps** row, and **screen time** per app (today, this week, top apps).
 - **Weather** for home (Open-Meteo), **VPN status** with the country websites see you in.
 - **Departures** from the stops within walking distance of home, with *when to leave home* for
@@ -82,13 +92,18 @@ To build from source instead, see [Build](#build).
 - Remote-controlled pointer, smooth edge scrolling, ad and tracker blocking (StevenBlack hosts).
 - Picks the numeric keypad for phone-number and one-time-code fields.
 - Pauses silent autoplaying trailers, so streaming home pages stay smooth.
-- Watch statistics on the start page, shared with Candy.
+- Watch statistics on the start page, shared with Candy, with how far into each episode you are.
+- Tells you **why the picture got worse**: when a video drops to a lower resolution or stops to
+  load, a small banner says whether the connection, the VPN (▲ to reconnect it) or the site is slow.
 
 ## Honest limits
 
 - **Transit data** comes from VRR's public EFA service (Verkehrsverbund Rhein-Ruhr). It covers
   **North Rhine-Westphalia**, Germany; elsewhere Candy finds no stops and the section stays
   hidden.
+- **Soundbar volume** needs a soundbar with Chromecast built in on the same network. It is read
+  only; the TV's own volume indicator (drawn by the TV, not the Chromecast) can't be hidden.
+- **Smart home** devices and rooms are set once over adb (see `SmartHome.kt`); they stay on the TV.
 - **Home network** needs a **FRITZ!Box** at `192.168.178.1`.
   - Candy reads it with TR-064 *status* calls that need no password; it never stores a router
     login and can't change router settings.
@@ -124,6 +139,7 @@ adb shell appops set com.home.candy GET_USAGE_STATS allow            # screen ti
 adb shell pm grant com.home.candy android.permission.READ_TV_LISTINGS # continue watching
 adb shell pm grant com.home.candy android.permission.ACCESS_FINE_LOCATION  # stops near home, weather
 adb shell appops set com.home.candy SYSTEM_ALERT_WINDOW allow        # reminders over other apps
+adb shell cmd notification allow_listener com.home.candy/com.home.candy.MediaListener  # Now playing card
 adb shell settings put secure enabled_accessibility_services com.home.candy/com.home.candy.HomeKeyService
 adb shell settings put secure accessibility_enabled 1                # Home button, corner clock
 adb shell cmd package set-home-activity com.home.candy/.HomeActivity
@@ -147,7 +163,7 @@ for the start page.
 | api.macvendors.com | First half of a device's hardware address (the maker part) | Maker names in the device list |
 | Google favicon service | Bookmark domains | Icons on Internet's start page |
 
-The FRITZ!Box, mDNS and app usage data stay on your home network and the TV.
+The FRITZ!Box, soundbar, mDNS and app usage data stay on your home network and the TV.
 
 ## Testing reminders without waiting
 

@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 
@@ -22,7 +21,7 @@ class Row(context: Context, attrs: AttributeSet?) : HorizontalScrollView(context
     override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect?) = 0
 }
 
-private val EASE = DecelerateInterpolator(1.8f)
+private val EASE = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
 
 /** Animates [view]'s scroll to (x, y); a new call takes over smoothly from wherever it is. */
 fun glide(view: View, x: Int, y: Int) {
@@ -31,7 +30,7 @@ fun glide(view: View, x: Int, y: Int) {
     val fromY = view.scrollY
     if (fromX == x && fromY == y) return
     view.setTag(R.id.glide, ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 260
+        duration = 220
         interpolator = EASE
         addUpdateListener {
             val f = it.animatedFraction

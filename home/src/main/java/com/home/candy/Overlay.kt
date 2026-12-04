@@ -29,6 +29,8 @@ object Overlay {
         CANCELLED(0xFFFF7DBA.toInt(), R.drawable.ic_train),
         MISSED(0xFFFF9F5A.toInt(), R.drawable.ic_train),
         BEDTIME(0xFFB79CFF.toInt(), R.drawable.ic_moon),
+        TIMER(0xFFFFE45C.toInt(), R.drawable.ic_clock),
+        SLEEP(0xFFB79CFF.toInt(), R.drawable.ic_moon),
     }
 
     class Action(val label: String, val run: () -> Unit)

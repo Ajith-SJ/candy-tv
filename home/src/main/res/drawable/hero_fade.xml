@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Over the full-bleed picture: solid behind the text on the left, clear on the right. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="0" android:startColor="#F5241040" android:centerColor="#B3241040" android:endColor="#00241040" />
+</shape>

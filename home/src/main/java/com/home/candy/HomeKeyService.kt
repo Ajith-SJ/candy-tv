@@ -51,11 +51,21 @@ class HomeKeyService : AccessibilityService() {
         // Also runs after every restart of the TV: put back the reminders Android dropped.
         Bedtime.schedule(this)
         Plan.get(this)?.let { Plan.schedule(this, it) }
+        Timers.restore(this)
+        // Connected while a Candy screen is already up (after an update): it has its own big clock.
+        ownClock = CandyService.screenOpen
         refreshClock()
+        // The soundbar's level on screen whenever it changes.
+        val hud = VolumeHud(this).also { volumeHud = it }
+        Soundbar.watch(this) { hud.show(it) }
     }
 
+    private var volumeHud: VolumeHud? = null
+
     override fun onDestroy() {
-        hideClock()
+        Soundbar.stopWatching()
+        volumeHud?.remove()
+        removeClock()
         instance = null
         super.onDestroy()
     }
@@ -155,6 +165,7 @@ class HomeKeyService : AccessibilityService() {
         })
         if (!want) { hideClock(); return }
         val c = clock ?: createClock()
+        c.visibility = android.view.View.VISIBLE
         c.alpha = if (countdown) 0.9f else prefs.clockAlpha
         if (!countdown) c.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
         main.removeCallbacks(tick)
@@ -178,14 +189,27 @@ class HomeKeyService : AccessibilityService() {
             android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             android.graphics.PixelFormat.TRANSLUCENT,
         // Below where apps keep their top bars (Internet's toolbar, YouTube's buttons).
-        ).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.END; x = (28 * d).toInt(); y = (120 * d).toInt() }
+        ).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.END; x = (28 * d).toInt(); y = (120 * d).toInt()
+            windowAnimations = 0
+        }
         runCatching { getSystemService(android.view.WindowManager::class.java).addView(v, lp) }
             .onFailure { android.util.Log.w(TAG, "clock window failed", it) }
         clock = v
         return v
     }
 
+    /**
+     * Hides the clock without removing its window: adding or removing a window over a playing
+     * video makes this TV's compositor rebuild the frame, which shows as a brief flicker.
+     */
     private fun hideClock() {
+        main.removeCallbacks(tick)
+        clock?.visibility = android.view.View.GONE
+    }
+
+    /** Only when the service stops for good. */
+    private fun removeClock() {
         val v = clock ?: return
         clock = null
         main.removeCallbacks(tick)

@@ -21,6 +21,7 @@ object Devices {
         SPEAKER(R.drawable.ic_speaker, 0xFF5CC8FF.toInt(), 5),
         HUB(R.drawable.ic_hub, 0xFF5CF2C8.toInt(), 6),
         PLUG(R.drawable.ic_plug, 0xFFFFE45C.toInt(), 7),
+        LIGHT(R.drawable.ic_bulb, 0xFFFFE45C.toInt(), 7),
         APPLIANCE(R.drawable.ic_fridge, 0xFFFFE45C.toInt(), 8),
         OTHER(R.drawable.ic_unknown, 0xFFCDB8E6.toInt(), 9),
     }
@@ -40,9 +41,9 @@ object Devices {
             // Apple board codes like "J523AP" mean nothing to people: leave them out.
             val model = m?.model.orEmpty().let { apple(it) ?: it }.takeUnless { Regex("^[A-Z]\\d{2,3}[A-Z]{0,2}AP$").matches(it) }.orEmpty()
             val router = pretty(h.name)
-            val blob = listOf(router, model, maker, m?.friendly.orEmpty(), m?.name.orEmpty(), h.name).joinToString(" ").lowercase(Locale.ROOT)
-            val kind = kind(blob)
             val custom = names.getString(h.mac, null)
+            val blob = listOf(custom.orEmpty(), router, model, maker, m?.friendly.orEmpty(), m?.name.orEmpty(), h.name).joinToString(" ").lowercase(Locale.ROOT)
+            val kind = kind(blob)
             val ownName = m?.friendly?.takeIf { it.isNotEmpty() } ?: m?.name?.takeIf { it.isNotEmpty() }
             val title = custom ?: ownName ?: router.ifEmpty { "${short(maker).ifEmpty { "Unknown" }} device" }
             val subtitle = listOf(short(maker), model).filter { it.isNotEmpty() }.distinct()
@@ -106,7 +107,7 @@ object Devices {
 
     /** "Galaxy-S21-Ultra-5G" -> "Galaxy S21 Ultra 5G"; IDs like "fuchsia-d88c-…" -> "". */
     private fun pretty(host: String): String {
-        if (host.isEmpty() || host.startsWith("fuchsia-") || Regex("^[0-9a-fA-F-]{16,}$").matches(host)) return ""
+        if (host.isEmpty() || host == "wlan0" || host.startsWith("fuchsia-") || Regex("^[0-9a-fA-F-]{16,}$").matches(host)) return ""
         return when (host) {
             "LGwebOSTV" -> "LG TV"
             else -> host.replace('-', ' ').replace('_', ' ').trim()
@@ -121,6 +122,7 @@ object Devices {
         Regex("soundbar|speaker|sonos|homepod|q-series").containsMatchIn(s) -> Kind.SPEAKER
         Regex("nest hub|nest mini|echo|fuchsia|google home").containsMatchIn(s) -> Kind.HUB
         Regex("\\btv\\b|webos|chromecast|bravia|apple tv").containsMatchIn(s) -> Kind.TV
+        Regex("light|lamp|bulb|licht|lampe").containsMatchIn(s) -> Kind.LIGHT
         Regex("dsp-w|plug|shelly|tapo|d-link").containsMatchIn(s) -> Kind.PLUG
         Regex("refrigerator|fridge|washer|dryer|dishwasher|oven").containsMatchIn(s) -> Kind.APPLIANCE
         else -> Kind.OTHER

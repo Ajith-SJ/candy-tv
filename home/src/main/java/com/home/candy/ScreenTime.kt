@@ -10,7 +10,11 @@ import java.util.Calendar
  * Time counts from when an app's screen comes to the front until it leaves or the TV sleeps.
  */
 /** [todayMs] in apps today; [onTodayMs] the TV switched on today (apps + home screen + screensaver). */
-class ScreenTime(val todayMs: Long, val weekMs: Long, val top: List<Pair<String, Long>>, val onTodayMs: Long) {
+class ScreenTime(
+    val todayMs: Long, val weekMs: Long, val top: List<Pair<String, Long>>, val onTodayMs: Long,
+    /** Today per app, most used first. */
+    val todayTop: List<Pair<String, Long>> = emptyList(),
+) {
     /** On, but not in an app: home screen, menus, screensaver. */
     val idleTodayMs get() = (onTodayMs - todayMs).coerceAtLeast(0)
 
@@ -30,11 +34,16 @@ class ScreenTime(val todayMs: Long, val weekMs: Long, val top: List<Pair<String,
             val open = HashMap<String, Pair<String, Long>>()   // "pkg/class" -> (pkg, resumed at)
             val week = HashMap<String, Long>()
             var today = 0L
+            val byApp = HashMap<String, Long>()
             fun close(key: String, end: Long) {
                 val (pkg, start) = open.remove(key) ?: return
                 if (pkg !in apps || end <= start) return
                 week[pkg] = (week[pkg] ?: 0) + (end - start)
-                if (end > midnight) today += end - maxOf(start, midnight)
+                if (end > midnight) {
+                    val ms = end - maxOf(start, midnight)
+                    today += ms
+                    byApp[pkg] = (byApp[pkg] ?: 0) + ms
+                }
             }
 
             var onSince = 0L
@@ -62,7 +71,8 @@ class ScreenTime(val todayMs: Long, val weekMs: Long, val top: List<Pair<String,
             screenOff(now)
             if (week.isEmpty()) return null
             val top = week.entries.sortedByDescending { it.value }.map { it.key to it.value }
-            return ScreenTime(today, week.values.sum(), top, maxOf(onToday, today))
+            return ScreenTime(today, week.values.sum(), top, maxOf(onToday, today),
+                byApp.entries.sortedByDescending { it.value }.map { it.key to it.value })
         }
     }
 }

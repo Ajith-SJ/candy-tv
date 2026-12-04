@@ -47,6 +47,8 @@ class SettingsActivity : Activity() {
     private fun build() {
         val focused = (currentFocus?.tag as? String)
         list.removeAllViews()
+        section("TV")
+        row("android", "Android TV settings", "Wi-Fi, accounts, apps, display") { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
         section("Clock")
         row("clock", "Clock over films and apps", CandyPrefs.CLOCK_MODES[prefs.clockMode]) {
             // Off -> when using the remote -> always -> off
@@ -67,8 +69,6 @@ class SettingsActivity : Activity() {
             Departures.setRadius(this, if (Departures.radius(this) == 350) 500 else 350)
         }
         row("home", "Home location", Place.manual(this)?.label ?: "Automatic") { HomeLocation.choose(this) { build() } }
-        section("TV")
-        row("android", "Android TV settings", "") { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
         if (focused != null) list.findViewWithTag<View>(focused)?.requestFocus()
     }
 

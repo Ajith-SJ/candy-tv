@@ -1,0 +1,6 @@
+<resources>
+    <!-- Widget heights: kept low so the apps row still shows on the first screen. -->
+    <dimen name="widget">140dp</dimen>
+    <dimen name="widget_wide">128dp</dimen>
+    <dimen name="widget_column">354dp</dimen>
+</resources>

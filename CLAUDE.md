@@ -43,6 +43,7 @@ adb shell appops set com.home.candy GET_USAGE_STATS allow                    # s
 adb shell pm grant com.home.candy android.permission.READ_TV_LISTINGS         # continue watching
 adb shell pm grant com.home.candy android.permission.ACCESS_FINE_LOCATION     # stops near home, weather
 adb shell appops set com.home.candy SYSTEM_ALERT_WINDOW allow                # reminders over other apps
+adb shell cmd notification allow_listener com.home.candy/com.home.candy.MediaListener  # Now playing card (sees only what's playing)
 ```
 
 **Home button and corner clock** (an accessibility service; ask first, and say it reads only the
