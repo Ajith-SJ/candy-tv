@@ -28,7 +28,16 @@ class CandyPrefs(c: Context) {
         get() = p.getBoolean("bedtime_off", true)
         set(v) = p.edit().putBoolean("bedtime_off", v).apply()
 
+    /** Candy screensaver: [SAVER_THEN_AOD] (default), [SAVER_ONLY] or [SAVER_AOD]. */
+    var screensaverMode: Int
+        get() = p.getInt("screensaver_mode", SAVER_THEN_AOD)
+        set(v) = p.edit().putInt("screensaver_mode", v).apply()
+
     companion object {
+        const val SAVER_THEN_AOD = 0
+        const val SAVER_ONLY = 1
+        const val SAVER_AOD = 2
+        val SAVER_MODES = arrayOf("Screensaver, then always-on after 10 min", "Screensaver", "Always-on display")
         val LEVELS = arrayOf("Faint", "Soft", "Clear")
         const val CLOCK_OFF = 0
         const val CLOCK_REMOTE = 1

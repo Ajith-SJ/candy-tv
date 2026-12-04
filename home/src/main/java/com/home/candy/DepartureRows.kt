@@ -9,6 +9,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.time.Instant
@@ -141,10 +142,18 @@ object DepartureRows {
         val dest = text(place(d.destination), 17f, TEXT)
         if (d.cancelled) dest.paintFlags = dest.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
         row.addView(dest, LinearLayout.LayoutParams(0, -2, 1f))
-        when {
-            d.cancelled -> row.addView(pill(c, "Cancelled", CANCELLED, scale), LinearLayout.LayoutParams(-2, px(26f)).apply { marginEnd = px(12f) })
-            planned -> row.addView(pill(c, "Your ${m.noun}", ON_TIME, scale), LinearLayout.LayoutParams(-2, px(26f)).apply { marginEnd = px(12f) })
+        if (planned && !d.cancelled) row.addView(pill(c, "Your ${m.noun}", ON_TIME, scale), LinearLayout.LayoutParams(-2, px(26f)).apply { marginEnd = px(8f) })
+        // Status in a column of its own: Cancelled, Delayed (yellow, orange from 5 min) or On time.
+        // No pill when the service has no live data for it (it can't say either way).
+        val status = when {
+            d.cancelled -> pill(c, "Cancelled", CANCELLED, scale)
+            d.delayMin == null -> null
+            d.delayMin!! > 0 -> pill(c, "Delayed", if (d.delayMin!! >= 5) 0xFFFF9F5A.toInt() else LATE, scale)
+            else -> pill(c, "On time", ON_TIME, scale)
         }
+        row.addView(FrameLayout(c).apply {
+            status?.let { addView(it, FrameLayout.LayoutParams(-2, px(26f), Gravity.END or Gravity.CENTER_VERTICAL)) }
+        }, LinearLayout.LayoutParams(px(104f), px(26f)).apply { marginEnd = px(12f) })
         row.addView(text(d.platform, 15f, MUTED), LinearLayout.LayoutParams(px(50f), -2))
         return row
     }

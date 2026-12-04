@@ -57,6 +57,9 @@ class SettingsActivity : Activity() {
         row("level", "Clock brightness", CandyPrefs.LEVELS[prefs.clockLevel], enabled = prefs.clockMode != CandyPrefs.CLOCK_OFF) {
             prefs.clockLevel = (prefs.clockLevel + 1) % CandyPrefs.LEVELS.size; CandyService.refreshClock()
         }
+        row("saver", "Screensaver", CandyPrefs.SAVER_MODES[prefs.screensaverMode]) {
+            prefs.screensaverMode = (prefs.screensaverMode + 1) % CandyPrefs.SAVER_MODES.size
+        }
         section("Bedtime")
         row("bedtime", "Bedtime reminders", if (prefs.bedtime) "21:00 · 23:00 · countdown from 23:40" else "Off") {
             prefs.bedtime = !prefs.bedtime; Bedtime.schedule(this)

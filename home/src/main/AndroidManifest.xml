@@ -130,6 +130,19 @@
             </intent-filter>
         </service>
 
+        <!-- Screensaver: clock, weather, departures, now playing. Chosen over adb:
+             settings put secure screensaver_components com.home.candy/.CandyDream -->
+        <service
+            android:name=".CandyDream"
+            android:exported="true"
+            android:label="Candy clock"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".NetJob"
             android:exported="false"

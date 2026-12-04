@@ -167,7 +167,8 @@
     chips.innerHTML = '';
     s.recent.forEach(function (t) {
       var a = document.createElement('a');
-      a.className = 'chip'; a.href = t.url;
+      // A finished episode goes to the series page (next episode), not back to the old one.
+      a.className = 'chip'; a.href = t.resumeUrl || t.url;
       if (t.img) {
         var img = document.createElement('img');
         img.src = t.img; img.loading = 'lazy';

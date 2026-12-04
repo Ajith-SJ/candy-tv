@@ -91,6 +91,8 @@ class MainActivity : Activity(), CursorView.Listener {
     private lateinit var notice: View
     /** The notice on screen offers ▲ to reconnect the VPN. */
     private var noticeVpn = false
+    /** ▲ went down while the reconnect offer applied; its release reconnects. */
+    private var vpnKeyArmed = false
 
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -438,9 +440,15 @@ class MainActivity : Activity(), CursorView.Listener {
             return true
         }
 
-        if (noticeVpn && notice.visibility == View.VISIBLE && code == KeyEvent.KEYCODE_DPAD_UP) {
-            if (!down) { hideNotice.run(); openVpnApp(reconnect = true) }
-            return true
+        // ▲ reconnects only while the pointer and toolbar are out of the way, so moving the
+        // pointer or scrolling up while the notice is showing can't trigger it by accident.
+        if (code == KeyEvent.KEYCODE_DPAD_UP) {
+            if (down && e.repeatCount == 0) vpnKeyArmed = noticeVpn && notice.visibility == View.VISIBLE &&
+                !cursor.isShowing && !toolbar.hasFocus()
+            if (vpnKeyArmed) {
+                if (!down) { vpnKeyArmed = false; hideNotice.run(); openVpnApp(reconnect = true) }
+                return true
+            }
         }
 
         if (toolbar.hasFocus()) return toolbarKey(e)
@@ -685,9 +693,17 @@ class MainActivity : Activity(), CursorView.Listener {
                 web.evaluateJavascript(WATCHING_JS) { res ->
                     val watching = if (res != null && res.startsWith("{")) runCatching { JSONObject(res) }.getOrNull() else null
                     val playing = watching != null
-                    if (customView == null) {
-                        if (playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    if (playing) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else if (customView == null) {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        // Fullscreen: let the TV sleep once the video is paused. A player in a
+                        // frame we can't see into ("none") keeps the screen on, as before.
+                        web.evaluateJavascript(FULLSCREEN_VIDEO_JS) { state ->
+                            if (state == "\"paused\"" && customView != null)
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
                     }
                     val now = SystemClock.uptimeMillis()
                     stats.add(minOf(now - lastTick, 2 * KEEP_AWAKE_INTERVAL_MS), watching, currentTitle, currentUrl)
@@ -938,6 +954,7 @@ class MainActivity : Activity(), CursorView.Listener {
                 // redirect tabs always jump off-site, so they're dropped.
                 val host = Uri.parse(url).host
                 if (!adBlock.isBlocked(host) && sameSite(currentUrl, url)) web.loadUrl(url)
+                else showOsd("Blocked a pop-up to ${host.orEmpty().removePrefix("www.")}")
                 handler.post { tmp.destroy() }
             }
             tmp.webViewClient = object : WebViewClient() {
@@ -1004,7 +1021,14 @@ class MainActivity : Activity(), CursorView.Listener {
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND,
         )
 
-        private const val VIDEO_JS = """(function(a){
+        /** 'playing' if any video plays (even muted), 'paused' if there are videos but none plays, else 'none'. */
+        private const val FULLSCREEN_VIDEO_JS = """(function(){
+            var v = [].filter.call(document.querySelectorAll('video'), function(x){ return x.readyState > 0; });
+            if (!v.length) return 'none';
+            return v.some(function(x){ return !x.paused && !x.ended; }) ? 'playing' : 'paused';
+        })()"""
+
+        private const val VIDEO_JS ="""(function(a){
             if(window.__tvTouched) __tvTouched();
             var v=[].slice.call(document.querySelectorAll('video')).filter(function(x){return x.readyState>0})
               .sort(function(x,y){return y.clientWidth*y.clientHeight-x.clientWidth*x.clientHeight})[0];

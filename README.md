@@ -76,7 +76,7 @@ To build from source instead, see [Build](#build).
 - **Your apps** row, and **screen time** per app (today, this week, top apps).
 - **Weather** for home (Open-Meteo), **VPN status** with the country websites see you in.
 - **Departures** from the stops within walking distance of home, with *when to leave home* for
-  each one, live delays and cancellations.
+  each one, live delays and cancellations (*On time*, *Delayed*, *Cancelled* pills).
   - Press OK on a departure to **plan to catch it**. Candy reminds you over whatever is playing
     (5 minutes before, then *time to leave*), follows delays, and asks *"missed it?"* with the
     next option if you're still watching.
@@ -84,6 +84,10 @@ To build from source instead, see [Build](#build).
   live speed, data used today, and a 7-day chart.
 - **Clock over films and apps** (corner, three brightness levels), **bedtime reminders** at
   21:00, 23:00 and 00:00, with an optional switch-off at midnight.
+- **Screensaver and always-on display**: a big clock, date, India time, weather, the next
+  departures and what's playing, on black. Starts as a screensaver, then after 10 minutes turns
+  into a dim always-on display (or pick either one in Candy settings). Dimmed further at night
+  and moves a little every minute, so it's safe on OLED.
 - **Second clock** for family abroad (India by default; change `Asia/Kolkata` in `HomeActivity.kt`).
 - **Candy settings** for all of the above.
 
@@ -95,6 +99,7 @@ To build from source instead, see [Build](#build).
 - Watch statistics on the start page, shared with Candy, with how far into each episode you are.
 - Tells you **why the picture got worse**: when a video drops to a lower resolution or stops to
   load, a small banner says whether the connection, the VPN (▲ to reconnect it) or the site is slow.
+- Continue watching opens the next episode once you've finished one, and blocked pop-ups say so.
 
 ## Honest limits
 
@@ -143,6 +148,7 @@ adb shell cmd notification allow_listener com.home.candy/com.home.candy.MediaLis
 adb shell settings put secure enabled_accessibility_services com.home.candy/com.home.candy.HomeKeyService
 adb shell settings put secure accessibility_enabled 1                # Home button, corner clock
 adb shell cmd package set-home-activity com.home.candy/.HomeActivity
+adb shell settings put secure screensaver_components com.home.candy/.CandyDream  # screensaver
 ```
 
 To undo everything, turn off **Settings → Accessibility → Candy** and uninstall the apps.
