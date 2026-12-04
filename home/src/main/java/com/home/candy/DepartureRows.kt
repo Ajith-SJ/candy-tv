@@ -121,14 +121,14 @@ object DepartureRows {
         }, 12f, leaveColor).apply { setPadding(px(8f), 0, 0, 0) })
         row.addView(leave, LinearLayout.LayoutParams(px(150f), -2))
 
-        // The train: its own time, delay beside it.
+        // The train: its own time, the delay small and raised after it (14:02⁺³) in a slot of its
+        // own, so the times stay in one column. Yellow up to 4 minutes, orange from 5.
         val train = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
-        train.addView(text(HHMM.format(d.planned), 16f, TEXT))
-        val delay = d.delayMin
-        train.addView(text(when {
-            d.cancelled || delay == null || delay <= 0 -> ""
-            else -> "+$delay"
-        }, 12f, LATE, bold = true).apply { setPadding(px(6f), 0, 0, 0) })
+        train.addView(text(HHMM.format(d.planned), 16f, TEXT).apply { fontFeatureSettings = "tnum" })
+        val delay = d.delayMin?.takeIf { it > 0 && !d.cancelled }
+        train.addView(text(delay?.let { "+$it" } ?: "", 10f, if ((delay ?: 0) >= 5) 0xFFFF9F5A.toInt() else LATE, bold = true).apply {
+            gravity = Gravity.START or Gravity.TOP; includeFontPadding = false; setPadding(px(2f), 0, 0, 0)
+        }, LinearLayout.LayoutParams(px(26f), px(20f)))
         row.addView(train, LinearLayout.LayoutParams(px(118f), -2))
 
         row.addView(ImageView(c).apply { setImageResource(m.icon); imageTintList = ColorStateList.valueOf(m.color) },
