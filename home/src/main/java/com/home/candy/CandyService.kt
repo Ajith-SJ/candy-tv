@@ -19,6 +19,18 @@ object CandyService {
         HomeKeyService.instance?.let { s -> android.os.Handler(android.os.Looper.getMainLooper()).post { s.ownClock = open; s.refreshClock() } }
     }
 
+    /**
+     * Candy's screensaver is showing (it has its own clock). Kept apart from [ownScreen] so the
+     * screensaver closing can't overrule a Candy screen that resumed underneath it.
+     */
+    @Volatile var dreaming = false
+        private set
+
+    fun dreaming(on: Boolean) {
+        dreaming = on
+        refreshClock()
+    }
+
     fun refreshClock() {
         HomeKeyService.instance?.let { s -> android.os.Handler(android.os.Looper.getMainLooper()).post { s.refreshClock() } }
     }

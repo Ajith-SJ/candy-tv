@@ -1024,7 +1024,8 @@ class HomeActivity : Activity() {
         if (!::timerBtn.isInitialized) return
         listOf(timerBtn to Timers.TIMER, sleepBtn to Timers.SLEEP).forEach { (btn, kind) ->
             val left = Timers.endsAt(this, kind)?.let { ((it - System.currentTimeMillis() + 59_999) / 60_000).toInt() }
-            val text = left?.let { if (it < 60) "$it min" else "${it / 60} h ${it % 60}" } ?: ""
+            val emoji = Timers.REASONS.firstOrNull { it.name == Timers.label(this, kind) }?.emoji
+            val text = left?.let { (emoji?.let { e -> "$e " } ?: "") + if (it < 60) "$it min" else "${it / 60} h ${it % 60}" } ?: ""
             if (btn.text.toString() == text) return@forEach
             btn.text = text
             btn.compoundDrawablePadding = if (text.isEmpty()) 0 else dp(8)
@@ -1038,15 +1039,72 @@ class HomeActivity : Activity() {
 
     private fun timerPressed(kind: Int) {
         if (Timers.endsAt(this, kind) != null) { runningTimer(kind); return }
-        if (kind == Timers.TIMER) pickMinutes("Timer", listOf(5, 10, 15, 20, 30, 45, 60)) { Timers.start(this, kind, it); showTimers() }
+        if (kind == Timers.TIMER) pickReason()
         else pickMinutes("Sleep timer: pause and turn the TV off in", listOf(15, 30, 45, 60, 90, 120)) { Timers.start(this, kind, it); showTimers() }
+    }
+
+    /** What the timer is for: a usual reason (its time comes first in the next list), your own, or none. */
+    private fun pickReason() {
+        val reasons = Timers.REASONS
+        val items = reasons.map { "${it.emoji}   ${it.name}   ·   ${it.minutes} min" } + listOf("✏️   Other…", "⏱   Just a timer")
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Timer for…")
+            .setItems(items.toTypedArray()) { _, i ->
+                when {
+                    i < reasons.size -> reasons[i].let { r -> pickTimerMinutes("${r.emoji} ${r.name}", r.name, r.minutes) }
+                    i == reasons.size -> askText("What's the timer for?", "e.g. Oven, Call mum", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) { t ->
+                        val label = t.trim().take(24)
+                        pickTimerMinutes(label.ifEmpty { "Timer" }, label, null)
+                    }
+                    else -> pickTimerMinutes("Timer", "", null)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** How long: the reason's usual time first, the common ones, or any number of minutes. */
+    private fun pickTimerMinutes(title: String, label: String, usual: Int?) {
+        val options = (listOfNotNull(usual) + listOf(5, 10, 15, 20, 30, 45, 60)).distinct()
+        val names = options.mapIndexed { i, m -> minutesText(m) + if (i == 0 && usual != null) "  (usual)" else "" } + "Custom…"
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setItems(names.toTypedArray()) { _, i ->
+                if (i < options.size) { Timers.start(this, Timers.TIMER, options[i], label); showTimers() }
+                else askText("$title: how many minutes?", "Minutes, 1 to 600", android.text.InputType.TYPE_CLASS_NUMBER) { t ->
+                    val m = t.trim().toIntOrNull()?.takeIf { it in 1..600 }
+                    if (m == null) android.widget.Toast.makeText(this, "Type a number from 1 to 600", android.widget.Toast.LENGTH_SHORT).show()
+                    else { Timers.start(this, Timers.TIMER, m, label); showTimers() }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun minutesText(m: Int) = if (m < 60 || m % 60 != 0) "$m minutes" else if (m == 60) "1 hour" else "${m / 60} hours"
+
+    /** A one-line text box with the TV keyboard (numbers only for [inputType] number). */
+    private fun askText(title: String, hint: String, inputType: Int, done: (String) -> Unit) {
+        val field = android.widget.EditText(this).apply {
+            this.inputType = inputType; this.hint = hint; isSingleLine = true
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+        }
+        val box = FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(field) }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title).setView(box)
+            .setPositiveButton("Start") { _, _ -> done(field.text.toString()) }
+            .setNegativeButton("Cancel", null)
+            .create()
+        field.setOnEditorActionListener { _, _, _ -> dialog.dismiss(); done(field.text.toString()); true }
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dialog.show()
+        field.requestFocus()
     }
 
     private fun pickMinutes(title: String, options: List<Int>, start: (Int) -> Unit) {
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(title)
-            .setItems(options.map { if (it < 60 || it % 60 != 0) "$it minutes" else if (it == 60) "1 hour" else "${it / 60} hours" }
-                .toTypedArray()) { _, i -> start(options[i]) }
+            .setItems(options.map { minutesText(it) }.toTypedArray()) { _, i -> start(options[i]) }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -1054,7 +1112,7 @@ class HomeActivity : Activity() {
     private fun runningTimer(kind: Int) {
         val more = if (kind == Timers.SLEEP) 15 else 5
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle((if (kind == Timers.SLEEP) "Sleep timer" else "Timer") + ": " + Timers.left(this, kind))
+            .setTitle((if (kind == Timers.SLEEP) "Sleep timer" else Timers.title(this, kind).ifEmpty { "Timer" }) + ": " + Timers.left(this, kind))
             .setItems(arrayOf("$more more minutes", "Stop the timer")) { _, i ->
                 if (i == 0) Timers.extend(this, kind, more) else Timers.cancel(this, kind)
                 showTimers()

@@ -29,9 +29,33 @@ object Timers {
 
     fun minutes(c: Context, kind: Int) = prefs(c).getInt("min$kind", 0)
 
-    fun start(c: Context, kind: Int, minutes: Int) {
+    /** What the timer is for ("Pizza"), empty for a plain timer. */
+    fun label(c: Context, kind: Int): String = prefs(c).getString("label$kind", "").orEmpty()
+
+    /** Gives a running timer a reason without restarting it. */
+    fun setLabel(c: Context, kind: Int, label: String) {
+        prefs(c).edit().putString("label$kind", label).apply()
+        CandyService.refreshClock()
+    }
+
+    /** "🍕 Pizza", or just the name for a reason typed in. */
+    fun title(c: Context, kind: Int): String = label(c, kind).let { l -> REASONS.firstOrNull { it.name == l }?.let { "${it.emoji} $l" } ?: l }
+
+    /** A reason for a timer, with how long it usually takes. */
+    class Reason(val emoji: String, val name: String, val minutes: Int)
+
+    val REASONS = listOf(
+        Reason("🍕", "Pizza", 12),
+        Reason("🍲", "Cooking", 20),
+        Reason("🍝", "Pasta", 10),
+        Reason("☕", "Tea", 4),
+        Reason("🧺", "Laundry", 60),
+        Reason("⏸", "Break", 15),
+    )
+
+    fun start(c: Context, kind: Int, minutes: Int, label: String = "") {
         val at = System.currentTimeMillis() + minutes * 60_000L
-        prefs(c).edit().putLong("at$kind", at).putInt("min$kind", minutes).apply()
+        prefs(c).edit().putLong("at$kind", at).putInt("min$kind", minutes).putString("label$kind", label).apply()
         schedule(c, kind, at)
         CandyService.refreshClock()
     }
@@ -52,8 +76,20 @@ object Timers {
         CandyService.refreshClock()
     }
 
-    /** Android drops alarms when the TV restarts: put back running ones. */
-    fun restore(c: Context) = listOf(TIMER, SLEEP).forEach { k -> endsAt(c, k)?.let { schedule(c, k, it) } }
+    /**
+     * Android drops alarms when the TV restarts or Candy is updated: put back running ones. One that
+     * ended meanwhile (within the last 10 minutes) goes off now, late, rather than never.
+     */
+    fun restore(c: Context) = listOf(TIMER, SLEEP).forEach { k ->
+        val at = prefs(c).getLong("at$k", 0)
+        val now = System.currentTimeMillis()
+        when {
+            at <= 0 -> {}
+            at > now -> schedule(c, k, at)
+            now - at < 10 * 60_000L -> schedule(c, k, now + 2000)
+            else -> prefs(c).edit().remove("at$k").apply()
+        }
+    }
 
     private fun schedule(c: Context, kind: Int, at: Long) {
         val am = c.getSystemService(AlarmManager::class.java)
@@ -93,12 +129,20 @@ object Timers {
             when (intent.getIntExtra("which", TIMER)) {
                 TIMER -> {
                     val min = minutes(c, TIMER)
+                    val label = label(c, TIMER)
+                    val title = title(c, TIMER)
+                    val due = prefs(c).getLong("at$TIMER", 0)
                     prefs(c).edit().remove("at$TIMER").apply()
                     CandyService.refreshClock()
                     ring()
-                    Overlay.show(c, Overlay.Kind.TIMER, "Time's up", if (min > 0) "Your $min-minute timer has finished" else "Your timer has finished",
-                        listOf(Overlay.Action("OK") {}, Overlay.Action("5 more minutes") { start(c, TIMER, 5) }),
-                        timeoutMs = 120_000)
+                    // In the middle of the screen, counting the extra time up until you press Done
+                    // (from when it was due, if it goes off late after a restart).
+                    val finished = due.takeIf { it in 1..System.currentTimeMillis() } ?: System.currentTimeMillis()
+                    Overlay.show(c, Overlay.Kind.TIMER, if (label.isEmpty()) "Time's up" else "$title is ready!",
+                        if (min > 0) "Your $min-minute ${if (label.isEmpty()) "timer" else label.lowercase() + " timer"} has finished"
+                        else "Your timer has finished",
+                        listOf(Overlay.Action("Done") {}, Overlay.Action("5 more minutes") { start(c, TIMER, 5, label) }),
+                        timeoutMs = 60 * 60_000L, center = true, countUpFrom = finished)
                 }
                 WARN -> if (endsAt(c, SLEEP) != null) {
                     Overlay.show(c, Overlay.Kind.SLEEP, "Sleep timer: 1 minute left",

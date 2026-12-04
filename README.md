@@ -70,7 +70,8 @@ To build from source instead, see [Build](#build).
     time, which Android's screen time misses).
   - **Departures**: the next train to catch, *Leave in 4 min* / *Leave now*, then two more.
 - **Round buttons in the top bar**: VPN on/off switch, a timer that rings over whatever is
-  playing, a sleep timer (pauses playback, then turns the TV off), TV off, and settings.
+  playing (with a reason like 🍕 Pizza and its usual time, or any number of minutes; when it's
+  done a card in the middle says *Pizza is ready!* and counts the extra time up), a sleep timer (pauses playback, then turns the TV off), TV off, and settings.
 - **Soundbar volume, on screen**: if your soundbar has Chromecast built in (e.g. Samsung
   Q-series), a card shows its real level (*24 / 100*) whenever it changes, over any app.
 - **Your apps** row, and **screen time** per app (today, this week, top apps).
@@ -84,8 +85,8 @@ To build from source instead, see [Build](#build).
   live speed, data used today, and a 7-day chart.
 - **Clock over films and apps** (corner, three brightness levels), **bedtime reminders** at
   21:00, 23:00 and 00:00, with an optional switch-off at midnight.
-- **Screensaver and always-on display**: a big clock, date, India time, weather, the next
-  departures and what's playing, on black. Starts as a screensaver, then after 10 minutes turns
+- **Screensaver and always-on display**: a big clock, date, India time, weather, birthday
+  countdowns (glowing hearts, set over adb), the next departures and what's playing, on black. Starts as a screensaver, then after 10 minutes turns
   into a dim always-on display (or pick either one in Candy settings). Dimmed further at night
   and moves a little every minute, so it's safe on OLED.
 - **Second clock** for family abroad (India by default; change `Asia/Kolkata` in `HomeActivity.kt`).
@@ -149,6 +150,8 @@ adb shell settings put secure enabled_accessibility_services com.home.candy/com.
 adb shell settings put secure accessibility_enabled 1                # Home button, corner clock
 adb shell cmd package set-home-activity com.home.candy/.HomeActivity
 adb shell settings put secure screensaver_components com.home.candy/.CandyDream  # screensaver
+adb shell am broadcast -n com.home.candy/.DeviceNameReceiver --es birthdays \
+  '[{"name":"Sam","date":"07-23","color":"blue"},{"name":"Alex","date":"03-02","color":"pink"}]'  # countdowns
 ```
 
 To undo everything, turn off **Settings → Accessibility → Candy** and uninstall the apps.

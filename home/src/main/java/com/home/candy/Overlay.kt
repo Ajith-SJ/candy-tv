@@ -21,6 +21,9 @@ import android.widget.TextView
  * [actions] it takes the remote (OK picks, ◀ ▶ move, Back closes) until answered; without, it's
  * display-only and playback keeps the remote. It goes by itself after [timeoutMs], calling
  * [onTimeout] (an unanswered reminder means something to Candy).
+ *
+ * [center] puts it in the middle of the screen instead (a finished timer), and [countUpFrom]
+ * (epoch ms) adds a large running "+2:41" since then, so you see how long it has been waiting.
  */
 object Overlay {
     enum class Kind(val tint: Int, val icon: Int) {
@@ -48,9 +51,10 @@ object Overlay {
     fun show(
         c: Context, kind: Kind, headline: String, detail: String,
         actions: List<Action> = emptyList(), timeoutMs: Long = 60_000, onTimeout: () -> Unit = {}, icon: Int = kind.icon,
+        center: Boolean = false, countUpFrom: Long? = null,
     ): Unit { main.post {
         if (current != null) {
-            queue.addLast { show(c, kind, headline, detail, actions, timeoutMs, onTimeout, icon) }
+            queue.addLast { show(c, kind, headline, detail, actions, timeoutMs, onTimeout, icon, center, countUpFrom) }
             return@post
         }
         val wm = c.getSystemService(WindowManager::class.java)
@@ -74,6 +78,33 @@ object Overlay {
         texts.addView(TextView(c).apply { text = detail; textSize = 14f; setTextColor(0xFFCDB8E6.toInt()) })
         top.addView(texts)
         card.addView(top)
+
+        // Time since it finished, counting up: "+2:41".
+        val overtime = countUpFrom?.let { from ->
+            TextView(c).apply {
+                textSize = 44f; setTextColor(kind.tint); fontFeatureSettings = "tnum"
+                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+                setPadding(px(66), px(6), 0, 0)
+            }.also { tv ->
+                card.addView(tv)
+                card.addView(TextView(c).apply {
+                    text = "extra time since it finished"; textSize = 13f; setTextColor(0xFFCDB8E6.toInt()); setPadding(px(68), 0, 0, 0)
+                })
+                val tick = object : Runnable {
+                    override fun run() {
+                        val s = ((System.currentTimeMillis() - from) / 1000).coerceAtLeast(0)
+                        tv.text = if (s < 3600) String.format(java.util.Locale.ROOT, "+%d:%02d", s / 60, s % 60)
+                            else String.format(java.util.Locale.ROOT, "+%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                        main.postDelayed(this, 1000 - System.currentTimeMillis() % 1000)
+                    }
+                }
+                // Ticks only while the card is on screen.
+                tv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = tick.run()
+                    override fun onViewDetachedFromWindow(v: View) = main.removeCallbacks(tick)
+                })
+            }
+        }
 
         var answered = false
         if (actions.isNotEmpty()) {
@@ -104,7 +135,7 @@ object Overlay {
         if (actions.isEmpty()) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         val lp = WindowManager.LayoutParams(px(560), WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.TOP or Gravity.END; x = px(40); y = px(36) }
+        ).apply { if (center) gravity = Gravity.CENTER else { gravity = Gravity.TOP or Gravity.END; x = px(40); y = px(36) } }
         // "Display over other apps" (granted over adb) first; without it, Candy's always-on helper service can still show it.
         val usedWm = runCatching { wm.addView(card, lp); wm }.getOrElse {
             val hostWm = HomeKeyService.instance?.getSystemService(WindowManager::class.java) ?: return@getOrElse null

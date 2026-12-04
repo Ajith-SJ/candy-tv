@@ -158,7 +158,7 @@ class HomeKeyService : AccessibilityService() {
     fun refreshClock() {
         val prefs = CandyPrefs(this)
         val countdown = Bedtime.countdownLeftMs(this) != null
-        val want = !ownClock && !Overlay.visible && (countdown || when (prefs.clockMode) {
+        val want = !ownClock && !CandyService.dreaming && !Overlay.visible && (countdown || when (prefs.clockMode) {
             CandyPrefs.CLOCK_ALWAYS -> true
             CandyPrefs.CLOCK_REMOTE -> awake
             else -> false
