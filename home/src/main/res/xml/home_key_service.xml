@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Home key, which window is in front, and that the remote is being used (focus, scroll,
-     pointer); no window content, no text. -->
+     pointer). Window content is read only by RemoteSync, in Android's Settings, while it sets up
+     the remote's buttons after a tap in Candy's settings. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeViewFocused|typeViewScrolled|typeViewHoverEnter"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRequestFilterKeyEvents"
     android:canRequestFilterKeyEvents="true"
-    android:canRetrieveWindowContent="false"
+    android:canRetrieveWindowContent="true"
     android:description="@string/home_key_description"
     android:notificationTimeout="250" />

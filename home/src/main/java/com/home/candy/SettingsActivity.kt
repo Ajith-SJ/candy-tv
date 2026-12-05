@@ -49,6 +49,10 @@ class SettingsActivity : Activity() {
         list.removeAllViews()
         section("TV")
         row("android", "Android TV settings", "Wi-Fi, accounts, apps, display") { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+        // After moving the Chromecast to another TV: the remote's volume, power and input follow it.
+        row("remote", "Set up the remote for this TV", RemoteSync.tvBrand(this)?.let { "$it TV" } ?: "TV not recognised") {
+            RemoteSync.start(this)?.let { android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_LONG).show() }
+        }
         section("Clock")
         row("clock", "Clock over films and apps", CandyPrefs.CLOCK_MODES[prefs.clockMode]) {
             // Off -> when using the remote -> always -> off

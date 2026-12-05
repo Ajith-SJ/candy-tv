@@ -17,6 +17,11 @@ class DeviceNameReceiver : BroadcastReceiver() {
         intent.getStringExtra("birthdays")?.let { runCatching { Birthdays.set(c, it) }; return }
         // --es timer_label Pizza: names the running kitchen timer.
         intent.getStringExtra("timer_label")?.let { Timers.setLabel(c, Timers.TIMER, it); return }
+        // --es remote_sync auto: the same as "Set up the remote for this TV" in Candy's settings;
+        // or a brand as Google names it ("LG") for a TV that doesn't say what it is.
+        intent.getStringExtra("remote_sync")?.let { b ->
+            RemoteSync.start(c, b.takeIf { it != "auto" })?.let { android.util.Log.w("CandyRemote", it) }; return
+        }
         val mac = intent.getStringExtra("mac")?.uppercase() ?: return
         Devices.rename(c, mac, intent.getStringExtra("name"))
     }

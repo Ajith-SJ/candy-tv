@@ -89,6 +89,10 @@ To build from source instead, see [Build](#build).
   countdowns (glowing hearts, set over adb), the next departures and what's playing, on black. Starts as a screensaver, then after 10 minutes turns
   into a dim always-on display (or pick either one in Candy settings). Dimmed further at night
   and moves a little every minute, so it's safe on OLED.
+- **Remote follows the TV**: moved the Chromecast to another TV? *Candy settings → Set up the
+  remote for this TV* reads the TV's brand over HDMI and points the remote's volume and power
+  buttons at it (input goes over HDMI-CEC), clicking through Google's remote settings for you.
+  Needs Android 13+ and the TV in Google's remote list (otherwise volume and power fall back to HDMI-CEC).
 - **Second clock** for family abroad (India by default; change `Asia/Kolkata` in `HomeActivity.kt`).
 - **Candy settings** for all of the above.
 
@@ -152,6 +156,7 @@ adb shell cmd package set-home-activity com.home.candy/.HomeActivity
 adb shell settings put secure screensaver_components com.home.candy/.CandyDream  # screensaver
 adb shell am broadcast -n com.home.candy/.DeviceNameReceiver --es birthdays \
   '[{"name":"Sam","date":"07-23","color":"blue"},{"name":"Alex","date":"03-02","color":"pink"}]'  # countdowns
+adb shell am broadcast -n com.home.candy/.DeviceNameReceiver --es remote_sync auto  # or a brand: LG
 ```
 
 To undo everything, turn off **Settings → Accessibility → Candy** and uninstall the apps.

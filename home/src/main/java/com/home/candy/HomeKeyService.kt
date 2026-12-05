@@ -87,14 +87,15 @@ class HomeKeyService : AccessibilityService() {
         Debug.log(TAG, "Google home window: $cls (googleWanted=$googleWanted)")
         // Google's home comes back to the front as its activity or just as a view: either way, unless
         // it's one of its panels (the settings/profile dashboard from holding Home, search).
-        if (googleWanted || PANELS.any { cls.contains(it, ignoreCase = true) }) return
+        // Nor while Candy is going through Settings to set up the remote (it opens Candy when done).
+        if (googleWanted || RemoteSync.running || PANELS.any { cls.contains(it, ignoreCase = true) }) return
         openCandy()
     }
 
-    private fun openCandy() {
+    fun openCandy(force: Boolean = false) {
         // One Home press can report Google's window more than once.
         val now = SystemClock.uptimeMillis()
-        if (now - lastOpened < 800) return
+        if (!force && now - lastOpened < 800) return
         lastOpened = now
         open(ComponentName(this, HomeActivity::class.java))
     }

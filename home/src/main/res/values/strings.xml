@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Candy</string>
-    <string name="home_key_description">Candy\'s helper: opens Candy when you press Home (hold Home for Google TV\'s home screen), shows the small corner clock and Candy\'s reminders, and can turn the TV off at bedtime. It reads only the Home button and which app is on screen, never what you type or watch.</string>
+    <string name="home_key_description">Candy\'s helper: opens Candy when you press Home (hold Home for Google TV\'s home screen), shows the small corner clock and Candy\'s reminders, and can turn the TV off at bedtime. It reads only the Home button and which app is on screen, never what you type or watch. When you ask it to set up the remote for this TV, it goes through the remote settings for you.</string>
 </resources>
