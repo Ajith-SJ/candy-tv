@@ -1350,6 +1350,25 @@ class MainActivity : Activity(), CursorView.Listener {
       if (c) { var h2 = c.querySelector('h1,h2,h3,h4,.title,[class*="title"]'); if (h2) t = h2.innerText; } }
     return t.replace(/\s+/g, ' ').trim().slice(0, 90);
   }
+  // What the card says besides the title: quality badge, category, year. Decides "is it a film"
+  // (not an episode, trailer, live stream or show) and "is it HD" (a CAM copy is not).
+  var NOT_FILM = /\b(s\d+\s*e(p)?\s*\d+|episodes?|ep\s*\d+|trailer|teaser|promo|glimpse|making|live|bigg\s*boss|unseen|day[- ]?\d+|\d{1,2}-\d{1,2}-\d{2,4}|serial|web\s*series|tv\s*shows?|cricket|match|highlights|songs?|audio\s*launch|interview|review)\b/i;
+  var CAM = /^(cam|camrip|hdcam|ts|hdts|telesync|predvd|pre-dvd|dvdscr|tc)$/i;
+  var HD = /^(hd|uhd|fhd|4k|1080p|720p|hdrip|web-?dl|web-?rip|blu-?ray|bdrip|hq)$/i;
+  function about(a, t){
+    var card = a.closest('article,li,[class*="item"],[class*="card"],[class*="post"],[class*="box"]') || a, tags = [];
+    [].forEach.call(card.querySelectorAll('*'), function(e){
+      if (e.children.length) return;
+      var x = (e.textContent || '').replace(/\s+/g, ' ').trim();
+      if (x && x.length <= 24 && x !== t) tags.push(x);
+    });
+    var q = tags.some(function(x){ return CAM.test(x); }) || /\b(cam|hdcam|predvd)\b/i.test(t) ? 'CAM'
+      : tags.some(function(x){ return HD.test(x); }) || /\b(hd|uhd|4k|1080p)\b/i.test(t) ? 'HD' : '';
+    var year = ''; tags.some(function(x){ var m = x.match(/^(19|20)\d{2}$/); if (m) year = m[0]; return !!m; });
+    var cat = tags.filter(function(x){ return /movie|series|show|serial|dubbed|malayalam|tamil|telugu|hindi|kannada|english|cricket|live/i.test(x); })[0] || '';
+    var film = !NOT_FILM.test(t) && !/series|show|serial|cricket|live|episode/i.test(cat);
+    return {q: q, y: year, c: cat, f: film};
+  }
   var seen = {}, items = [];
   [].forEach.call(document.querySelectorAll('a[href]'), function(a){
     var href = a.href.split('#')[0];
@@ -1362,7 +1381,8 @@ class MainActivity : Activity(), CursorView.Listener {
     if (u.pathname === '/' || u.pathname === '') return;
     var cs = getComputedStyle(a); if (cs.display === 'none' || cs.visibility === 'hidden') return;
     seen[href] = 1;
-    items.push({u: href, i: img, t: title(a, im), w: Math.round(r.width), h: Math.round(r.height)});
+    var t = title(a, im), ab = about(a, t);
+    items.push({u: href, i: img, t: t, w: Math.round(r.width), h: Math.round(r.height), q: ab.q, y: ab.y, c: ab.c, f: ab.f});
   });
   var next = document.querySelector('link[rel=next],a[rel=next],a.next.page-numbers,a.nextpostslink,.pagination a.next,.nav-previous a');
   if (!next) next = [].find.call(document.querySelectorAll('a[href]'), function(a){

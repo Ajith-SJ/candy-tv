@@ -140,31 +140,14 @@ class PosterGrid(
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(16) })
         }
 
-        // Pictures wider than tall are video stills (4 a row), otherwise posters (6 a row).
-        var wide = 0
-        for (i in 0 until n) items!!.getJSONObject(i).let { if (it.optInt("w") > it.optInt("h")) wide++ }
-        val landscape = wide * 2 >= n
-        val cols = if (landscape) 4 else 6
-        val gap = px(22)
-        val contentW = act.resources.displayMetrics.widthPixels - px(96)
-        val cardW = (contentW - gap * (cols - 1)) / cols
-        val imgH = if (landscape) cardW * 9 / 16 else cardW * 3 / 2
-
-        val grid = GridLayout(act).apply { columnCount = cols; clipChildren = false; clipToPadding = false }
-        val cards = ArrayList<View>()
-        for (i in 0 until n) {
-            val it = items!!.getJSONObject(i)
-            val card = card(it.optString("t"), it.optString("i"), cardW, imgH) { listener.onOpenItem(it.optString("u")) }
-            cards += card
-            grid.addView(card, GridLayout.LayoutParams().apply {
-                width = cardW; height = ViewGroup.LayoutParams.WRAP_CONTENT
-                setMargins(0, 0, if (i % cols == cols - 1) 0 else gap, gap)
-            })
-        }
-        column.addView(grid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(24) })
-        if (n == 0) column.addView(TextView(act).apply {
-            text = "Nothing found on this page"; textSize = 20f; setTextColor(MUTED); setPadding(0, px(40), 0, 0)
-        })
+        // Quick filters (Movies · HD movies · Everything), then the posters.
+        pageItems = (0 until n).map { items!!.getJSONObject(it) }
+        val filterRow = LinearLayout(act)
+        column.addView(filterRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(18) })
+        val gridBox = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
+        column.addView(gridBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(18) })
+        this.filterRow = filterRow; this.gridBox = gridBox
+        val cards = renderGrid(null)
 
         page.optString("next").takeIf { it.isNotEmpty() && it.substringBefore('#') != url.substringBefore('#') }?.let { next ->
             column.addView(button("More  ›") { listener.onOpenList(next) },
@@ -174,10 +157,74 @@ class PosterGrid(
         loading.visibility = View.GONE
         scroll.visibility = View.VISIBLE
         setVisible(true)
-        val focus = cards.getOrNull(lastFocus[url] ?: 0) ?: cards.firstOrNull() ?: header.getChildAt(header.childCount - 1)
+        val focus = cards.getOrNull(lastFocus[url] ?: 0) ?: cards.firstOrNull() ?: filterRow.getChildAt(0) ?: header.getChildAt(header.childCount - 1)
         scroll.scrollTo(0, 0)
         // From touch mode (a pointer click) a plain requestFocus would leave nothing highlighted.
         focus.post { focus.requestFocusFromTouch() }
+    }
+
+    private var pageItems: List<JSONObject> = emptyList()
+    private var filterRow: LinearLayout? = null
+    private var gridBox: LinearLayout? = null
+
+    private fun isFilm(o: JSONObject) = o.optBoolean("f", true)
+    private fun isHd(o: JSONObject) = isFilm(o) && o.optString("q") == "HD"
+
+    /**
+     * Lays out the posters for the chosen filter ([pick] = the one pressed, null = the default):
+     * films only by default, so episodes, trailers, live streams and shows stay out; HD films
+     * only (no CAM copies); or everything. A page mostly about other things (a Web Series
+     * section) starts on Everything. Returns the cards.
+     */
+    private fun renderGrid(pick: Int?): List<View> {
+        val all = pageItems
+        val films = all.count(::isFilm)
+        val hd = all.count(::isHd)
+        if (pick != null) filter = pick
+        var shown = pick ?: filter
+        if (pick == null) {
+            if (shown != ALL && films * 3 < all.size) shown = ALL
+            if (shown == HD_ONLY && hd == 0) shown = FILMS
+            if (shown == FILMS && films == 0) shown = ALL
+        }
+        val list = when (shown) { FILMS -> all.filter(::isFilm); HD_ONLY -> all.filter(::isHd); else -> all }
+
+        val row = filterRow!!
+        row.removeAllViews()
+        listOf(FILMS to "Movies  $films", HD_ONLY to "HD movies  $hd", ALL to "Everything  ${all.size}").forEach { (f, label) ->
+            row.addView(button(label, selected = f == shown) {
+                renderGrid(f)
+                row.getChildAt(f)?.post { row.getChildAt(f)?.requestFocus() }
+            })
+        }
+
+        // Pictures wider than tall are video stills (4 a row), otherwise posters (6 a row).
+        val wide = all.count { it.optInt("w") > it.optInt("h") }
+        val landscape = wide * 2 >= all.size
+        val cols = if (landscape) 4 else 6
+        val gap = px(22)
+        val contentW = act.resources.displayMetrics.widthPixels - px(96)
+        val cardW = (contentW - gap * (cols - 1)) / cols
+        val imgH = if (landscape) cardW * 9 / 16 else cardW * 3 / 2
+
+        val box = gridBox!!
+        box.removeAllViews()
+        val grid = GridLayout(act).apply { columnCount = cols; clipChildren = false; clipToPadding = false }
+        val cards = ArrayList<View>()
+        list.forEachIndexed { i, it ->
+            val card = card(it, cardW, imgH) { listener.onOpenItem(it.optString("u")) }
+            cards += card
+            grid.addView(card, GridLayout.LayoutParams().apply {
+                width = cardW; height = ViewGroup.LayoutParams.WRAP_CONTENT
+                setMargins(0, 0, if (i % cols == cols - 1) 0 else gap, gap)
+            })
+        }
+        box.addView(grid)
+        if (list.isEmpty()) box.addView(TextView(act).apply {
+            text = if (all.isEmpty()) "Nothing found on this page" else "None on this page: try Everything"
+            textSize = 20f; setTextColor(MUTED); setPadding(0, px(30), 0, px(20))
+        })
+        return cards
     }
 
     private fun rememberFocus() {
@@ -211,7 +258,8 @@ class PosterGrid(
         layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(12) }
     }
 
-    private fun card(title: String, img: String, w: Int, imgH: Int, onClick: () -> Unit): View {
+    private fun card(item: JSONObject, w: Int, imgH: Int, onClick: () -> Unit): View {
+        val title = item.optString("t")
         val card = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             isFocusable = true; isClickable = true
@@ -223,16 +271,34 @@ class PosterGrid(
                 v.translationZ = if (has) 8 * d else 0f
             }
         }
+        val frame = FrameLayout(act)
         val pic = ImageView(act).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply { cornerRadius = 12 * d; setColor(CARD) }
             clipToOutline = true
         }
-        card.addView(pic, LinearLayout.LayoutParams(-1, imgH))
+        frame.addView(pic, FrameLayout.LayoutParams(-1, imgH))
+        // Quality at a glance: HD, or CAM (a cinema recording).
+        item.optString("q").takeIf { it.isNotEmpty() }?.let { q ->
+            frame.addView(TextView(act).apply {
+                text = q; textSize = 12f; setTextColor(0xFFFFFFFF.toInt())
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(px(8), px(2), px(8), px(2))
+                background = GradientDrawable().apply { cornerRadius = 8 * d; setColor(if (q == "HD") TEAL else CAM_RED) }
+            }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(px(8), px(8), 0, 0) })
+        }
+        card.addView(frame, LinearLayout.LayoutParams(-1, imgH))
         card.addView(TextView(act).apply {
             text = title; textSize = 15f; setTextColor(TEXT); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
             setPadding(px(4), px(8), px(4), 0)
         })
+        listOf(item.optString("y"), item.optString("c")).filter { it.isNotEmpty() }.joinToString("  ·  ").takeIf { it.isNotEmpty() }?.let { meta ->
+            card.addView(TextView(act).apply {
+                text = meta; textSize = 12f; setTextColor(MUTED); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                setPadding(px(4), px(2), px(4), 0)
+            })
+        }
+        val img = item.optString("i")
         load(pic, img, w)
         return card
     }
@@ -284,5 +350,11 @@ class PosterGrid(
         const val MUTED = 0xFF9DB8AE.toInt()
         const val ACCENT = 0xFFC8C96A.toInt()
         const val TEAL = 0xFF088B7D.toInt()
+        const val CAM_RED = 0xFFC62F3B.toInt()
+        const val FILMS = 0
+        const val HD_ONLY = 1
+        const val ALL = 2
+        /** The filter you last chose; films only until then. Kept while the browser runs. */
+        var filter = FILMS
     }
 }
