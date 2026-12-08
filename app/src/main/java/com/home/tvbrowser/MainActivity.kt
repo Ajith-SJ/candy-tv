@@ -1282,7 +1282,11 @@ class MainActivity : Activity(), CursorView.Listener {
               var d = e.data;
               if (!d || typeof d !== 'object') return;
               if (d.__tvVid && window === top) {
-                d.__tvVid.at = Date.now(); window.__tvFrameVid = d.__tvVid;
+                // Several players (servers) report: the one playing counts, else the latest.
+                var all = window.__tvFrames || (window.__tvFrames = new Map()), now = Date.now(), best = null;
+                d.__tvVid.at = now; all.set(e.source, d.__tvVid);
+                all.forEach(function(v){ if (now - v.at < 20000 && (!best || (v.on && !best.on) || (v.on === best.on && v.at > best.at))) best = v; });
+                window.__tvFrameVid = best;
                 // Pages often carry several players (servers): each gets the time once, and the
                 // one you play jumps there. Done once one plays past it.
                 var t = window.__tvResume, told = window.__tvTold || (window.__tvTold = new Set());
