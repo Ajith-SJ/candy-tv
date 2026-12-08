@@ -146,7 +146,8 @@ class MainActivity : Activity(), CursorView.Listener {
         )
         root.viewTreeObserver.addOnGlobalLayoutListener { updateCursorBounds() }
 
-        val start = intent?.dataString ?: prefs.getString("last_url", null) ?: HOME
+        guardedSites.forEach { addGuardScript(it) }
+        val start = intent?.dataString?.also { askResume(it) } ?: prefs.getString("last_url", null) ?: HOME
         load(start)
         focusPage()
         handler.postDelayed(keepAwakeCheck, KEEP_AWAKE_INTERVAL_MS)
@@ -154,7 +155,7 @@ class MainActivity : Activity(), CursorView.Listener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.dataString?.let { load(it); focusPage() }
+        intent.dataString?.let { askResume(it); load(it); focusPage() }
     }
 
     override fun onResume() {
@@ -349,6 +350,66 @@ class MainActivity : Activity(), CursorView.Listener {
         fun root(u: String) = Uri.parse(u).host?.lowercase()?.split('.')?.takeLast(2)?.joinToString(".")
         val ra = root(a) ?: return false
         return ra.isNotEmpty() && ra == root(b)
+    }
+
+    // ---------------------------------------------------------------- click hijackers
+
+    /** Until when (uptime) leaving the site counts as an ad's redirect: just after a pop-up trick. */
+    @Volatile private var adRedirectUntil = 0L
+
+    private fun isAdRedirect(r: WebResourceRequest): Boolean {
+        if (!r.isForMainFrame || SystemClock.uptimeMillis() > adRedirectUntil) return false
+        val u = r.url.toString()
+        return u.startsWith("http") && !sameSite(currentUrl, u)
+    }
+
+    /** Sites whose link clicks are kept from their scripts (LITE_JS, window.__tvGuard): seen hijacking. */
+    private val guardedSites by lazy { (prefs.getStringSet("guarded_sites", null).orEmpty() + GUARDED_SITES).toMutableSet() }
+
+    private fun siteRoot(url: String) = Uri.parse(url).host?.lowercase()?.split('.')?.takeLast(2)?.joinToString(".")
+        ?.takeIf { it.contains('.') }
+
+    private fun addGuardScript(root: String) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        runCatching {
+            WebViewCompat.addDocumentStartJavaScript(web, "window.__tvGuard=1;",
+                setOf("https://$root", "https://*.$root", "http://$root", "http://*.$root"))
+        }
+    }
+
+    /** The page tried a pop-up trick: from now on (and on later visits) its link clicks are guarded. */
+    private fun guard(url: String) {
+        val root = siteRoot(url) ?: return
+        // Sites whose own links run through their scripts (single-page apps) are never guarded.
+        if (!url.startsWith("http") || root in VPN_SITES || root in NEVER_GUARDED) return
+        web.evaluateJavascript("window.__tvGuard=1", null)
+        if (guardedSites.add(root)) {
+            prefs.edit().putStringSet("guarded_sites", guardedSites - GUARDED_SITES.toSet()).apply()
+            addGuardScript(root)
+        }
+    }
+
+    // ---------------------------------------------------------------- continue watching
+
+    /** Opened from Candy's Continue watching: where that film was left (url, seconds). */
+    private var resumeAsked: Pair<String, Double>? = null
+
+    private fun askResume(url: String) {
+        val host = Uri.parse(url).host.orEmpty()
+        // JioHotstar and YouTube continue by themselves, per account.
+        if (host.contains("hotstar") || host.contains("youtube")) return
+        resumeAsked = stats.resumeAt(url)?.let { url to it }
+    }
+
+    private fun resumeIfAsked(url: String) {
+        val (want, at) = resumeAsked ?: return
+        if (url.substringBefore('#') != want.substringBefore('#')) return
+        resumeAsked = null
+        web.evaluateJavascript("window.__tvResume=$at", null)
+        val s = at.toLong()
+        showOsd("Press play: it continues from " +
+            if (s >= 3600) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+            else String.format(java.util.Locale.ROOT, "%d:%02d", s / 60, s % 60))
     }
 
     private fun onNavigated(url: String) {
@@ -547,7 +608,34 @@ class MainActivity : Activity(), CursorView.Listener {
 
     // ---------------------------------------------------------------- cursor
 
+    /** Where and when the last click went, so a click an ad grabbed can be passed on (see [clickThrough]). */
+    private var lastClick: Triple<Float, Float, Long>? = null
+    private var lastClickThrough = 0L
+
+    /**
+     * Pop-under ads lay an invisible layer over the page, or catch clicks in their own handler,
+     * so a click opens their window instead of the poster under the pointer. With that window
+     * blocked, the click did nothing. If the page stayed put, click the same spot once more:
+     * the layer is gone by then, so it reaches what you pointed at. Once per click, at most
+     * every 2 s, so a site that keeps doing it can't make the browser click on its own.
+     */
+    private fun clickThrough() {
+        val (x, y, at) = lastClick ?: return
+        val now = SystemClock.uptimeMillis()
+        if (now - at > 1500 || now - lastClickThrough < 2000) return
+        lastClick = null
+        lastClickThrough = now
+        val before = web.url
+        handler.postDelayed({
+            if (!loading && web.url == before && customView == null) {
+                onCursorClick(x, y)
+                lastClick = null
+            }
+        }, 400)
+    }
+
     override fun onCursorClick(x: Float, y: Float) {
+        lastClick = Triple(x, y, SystemClock.uptimeMillis())
         val target = customView ?: web
         if (customView == null) web.requestFocus()
         val (lx, ly) = toLocal(target, x, y)
@@ -849,6 +937,7 @@ class MainActivity : Activity(), CursorView.Listener {
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url
+            if (isAdRedirect(request)) { showOsd("Blocked an ad redirect"); return true }
             when (url.scheme?.lowercase()) {
                 "http", "https", "about", "data", "javascript", "blob" -> return false
                 // Only Internet's own pages (start page, error page); websites can't open local files.
@@ -868,6 +957,11 @@ class MainActivity : Activity(), CursorView.Listener {
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            // Ads also leave by posting a form, which never reaches shouldOverrideUrlLoading.
+            // "204 No Content" makes the browser stay on the page.
+            if (request.method == "POST" && isAdRedirect(request)) {
+                return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
             if (!request.isForMainFrame && adBlock.isBlocked(request.url.host)) {
                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
             }
@@ -889,6 +983,7 @@ class MainActivity : Activity(), CursorView.Listener {
             setLoading(false)
             onNavigated(url)
             view.evaluateJavascript(LITE_JS, null)
+            resumeIfAsked(url)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -953,8 +1048,22 @@ class MainActivity : Activity(), CursorView.Listener {
                 // Follow a popup only when it stays on the current site; ad pop-unders and
                 // redirect tabs always jump off-site, so they're dropped.
                 val host = Uri.parse(url).host
-                if (!adBlock.isBlocked(host) && sameSite(currentUrl, url)) web.loadUrl(url)
-                else showOsd("Blocked a pop-up to ${host.orEmpty().removePrefix("www.")}")
+                when {
+                    adBlock.isBlocked(host) || !sameSite(currentUrl, url) -> {
+                        showOsd("Blocked a pop-up to ${host.orEmpty().removePrefix("www.")}")
+                        guard(currentUrl)
+                        clickThrough()
+                    }
+                    // The page opening itself again: an ad "tab-under", which then sends this tab
+                    // to the ad. Stay, and keep the site's scripts away from link clicks from now on.
+                    url.substringBefore('#') == currentUrl.substringBefore('#') -> {
+                        showOsd("Blocked an ad redirect")
+                        guard(currentUrl)
+                    }
+                    else -> web.loadUrl(url)
+                }
+                // Whatever the page does next to leave the site is the ad's half of the trick.
+                adRedirectUntil = SystemClock.uptimeMillis() + 3000
                 handler.post { tmp.destroy() }
             }
             tmp.webViewClient = object : WebViewClient() {
@@ -997,6 +1106,9 @@ class MainActivity : Activity(), CursorView.Listener {
         private const val HOME = "file:///android_asset/home.html"
         private const val VPN_PACKAGE = "com.expressvpn.vpn"
         private val VPN_SITES = listOf("hotstar.com", "jiohotstar.com")
+        /** Known click hijackers, guarded from the first visit (more are learned: guard()). */
+        private val GUARDED_SITES = listOf("tamilgun.now", "arivumani.net")
+        private val NEVER_GUARDED = listOf("youtube.com", "google.com", "einthusan.tv", "netflix.com", "primevideo.com")
         private const val VPN_ACTION_RECENT = "com.expressvpn.vpn.home.action_quick_recent_location"
 
         // Pause marks the videos it paused; resume plays only those (not an ad or preview).
@@ -1097,6 +1209,10 @@ class MainActivity : Activity(), CursorView.Listener {
             document.addEventListener('keydown', touched, true);
             function isPreview(v){
               if (v.mediaKeys) return false; // DRM-protected = the real programme, never a trailer
+              // The programme itself: long, or on a watch page. Players often start it muted while
+              // they load, well after the click that opened it, so it must not be taken for a trailer.
+              if (isFinite(v.duration) && v.duration > 300) return false;
+              if (/\/watch\b/.test(location.pathname)) return false;
               return (v.muted || v.volume === 0) && !document.fullscreenElement && Date.now() - lastUser > 2500;
             }
             document.addEventListener('play', function(e){
@@ -1127,6 +1243,68 @@ class MainActivity : Activity(), CursorView.Listener {
             function onField(e){ numeric(e.target); }
             document.addEventListener('pointerdown', onField, true);
             document.addEventListener('focusin', onField, true);
+
+            // Sites caught hijacking clicks (see guard() in Kotlin) get window.__tvGuard: a click on
+            // a real link then goes to the link alone. Ad scripts listening for clicks (they open
+            // the page again in a "new tab" and send this one to an ad) never hear of it.
+            function realLink(t){
+              var a = t && t.closest && t.closest('a[href]');
+              return !!a && /^https?:/.test(a.href) && a.href.split('#')[0] !== location.href.split('#')[0];
+            }
+            ['pointerdown','mousedown','pointerup','mouseup','touchstart','touchend','click','auxclick'].forEach(function(type){
+              window.addEventListener(type, function(e){
+                if (window.__tvGuard && e.isTrusted && realLink(e.target)) e.stopImmediatePropagation();
+              }, true);
+            });
+
+            // Players inside other sites' frames (TamilGun and the like embed theirs): every frame
+            // with a programme-length video tells the page about it every few seconds, for keeping
+            // the screen on, the stats and Candy's Continue watching. The page can answer with a
+            // time to continue from (window.__tvResume, set by the browser), once.
+            function longest(){
+              var best = null;
+              [].forEach.call(document.querySelectorAll('video'), function(v){
+                if (isFinite(v.duration) && v.duration > 300 && (!best || v.duration > best.duration)) best = v; });
+              return best;
+            }
+            // Players reset the time when they load the stream, so the jump waits until it plays.
+            var seekTo = 0;
+            setInterval(function(){
+              var v = longest();
+              if (v && seekTo && !v.paused && v.readyState > 2) {
+                if (v.currentTime < seekTo - 30) v.currentTime = seekTo;
+                seekTo = 0;
+              }
+              if (v) try { top.postMessage({__tvVid: {pos: v.currentTime, dur: v.duration,
+                on: !v.paused && !v.ended && !v.muted && v.volume > 0}}, '*'); } catch (e) {}
+            }, 3000);
+            window.addEventListener('message', function(e){
+              var d = e.data;
+              if (!d || typeof d !== 'object') return;
+              if (d.__tvVid && window === top) {
+                d.__tvVid.at = Date.now(); window.__tvFrameVid = d.__tvVid;
+                // Pages often carry several players (servers): each gets the time once, and the
+                // one you play jumps there. Done once one plays past it.
+                var t = window.__tvResume, told = window.__tvTold || (window.__tvTold = new Set());
+                if (t && d.__tvVid.on && d.__tvVid.pos >= t - 30) window.__tvResume = 0;
+                else if (t && e.source && !told.has(e.source)) { told.add(e.source); e.source.postMessage({__tvSeek: t}, '*'); }
+              }
+              if (typeof d.__tvSeek === 'number') seekTo = d.__tvSeek;
+            });
+
+            // Google's and YouTube's cookie window (EU, so whenever the VPN is off) covers the
+            // page with its buttons below the screen: answer it with "Reject all", as you'd pick.
+            // Only on their own sites, only that exact button, and only in the first seconds.
+            if (/(^|\.)(google\.[a-z.]+|youtube\.com)$/.test(location.hostname)) {
+              var REJECT = /^(reject all|alle ablehnen|tout refuser|rechazar todo|rifiuta tutto|alles afwijzen)$/i;
+              var tries = 0, timer = setInterval(function(){
+                if (++tries > 20) return clearInterval(timer);
+                var b = [].find.call(document.querySelectorAll('button,[role=button]'), function(x){
+                  return REJECT.test((x.innerText || x.getAttribute('aria-label') || '').trim());
+                });
+                if (b) { clearInterval(timer); b.click(); }
+              }, 750);
+            }
         })()"""
 
         /**
@@ -1134,8 +1312,11 @@ class MainActivity : Activity(), CursorView.Listener {
          * schema.org data (JioHotstar has series/season/episode, language, genre) and og:image.
          */
         private const val WATCHING_JS = """(function(){
+            // A player in another site's frame reports itself (LITE_JS); recent reports only.
+            var fv = window.__tvFrameVid;
+            if (fv && Date.now() - fv.at > 20000) fv = null;
             if (![].some.call(document.querySelectorAll('video'), function(v){
-              return !v.paused && !v.ended && !v.muted && v.volume > 0; })) return null;
+              return !v.paused && !v.ended && !v.muted && v.volume > 0; }) && !(fv && fv.on)) return null;
             var m = {};
             function str(x){ x = [].concat(x)[0]; return typeof x === 'string' ? x : (x && x.name) || ''; }
             [].forEach.call(document.querySelectorAll('script[type="application/ld+json"]'), function(s){
@@ -1160,9 +1341,13 @@ class MainActivity : Activity(), CursorView.Listener {
             [].forEach.call(document.querySelectorAll('video'), function(v){
               if (isFinite(v.duration) && v.duration > 300 && (!mv || v.duration > mv.duration)) mv = v; });
             if (mv) { m.pos = mv.currentTime; m.dur = mv.duration; }
-            var img = document.querySelector('meta[property="og:image"]');
+            else if (fv) { m.pos = fv.pos; m.dur = fv.dur; }
+            var img = document.querySelector('meta[property="og:image"],meta[name="twitter:image"]');
             // Small poster for the start page (JioHotstar's image CDN resizes on request).
             if (img) m.img = img.content.replace('/upload/f_auto/', '/upload/f_auto,w_240/');
+            // Sites without one usually show the film's poster (TamilGun: from TMDB).
+            if (!m.img) { var p = document.querySelector('.tmdb-poster img,img[alt="Poster" i],[class*="poster" i] img');
+              if (p && /^https:/.test(p.src)) m.img = p.src; }
             return m;
         })()"""
     }

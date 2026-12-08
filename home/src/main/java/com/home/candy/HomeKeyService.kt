@@ -50,6 +50,7 @@ class HomeKeyService : AccessibilityService() {
         Debug.enabled = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         // Also runs after every restart of the TV: put back the reminders Android dropped.
         Bedtime.schedule(this)
+        Overlay.watchScreen(this)   // the TV going off clears leftover cards
         Plan.get(this)?.let { Plan.schedule(this, it) }
         Timers.restore(this)
         // Connected while a Candy screen is already up (after an update): it has its own big clock.

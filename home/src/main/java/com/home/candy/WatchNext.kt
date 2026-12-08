@@ -107,7 +107,9 @@ object WatchNext {
             app = siteName(t.optString("site")),
             pkg = "com.home.tvbrowser",
             // The browser keeps JioHotstar's small 240 px thumbnail; its image server resizes on request.
-            picture = t.optString("img").replace("/upload/f_auto,w_240/", "/upload/f_auto,w_960/"), at = t.optLong("at"),
+            // (TMDB posters, e.g. TamilGun's, likewise come in any width.)
+            picture = t.optString("img").replace("/upload/f_auto,w_240/", "/upload/f_auto,w_960/")
+                .replace(Regex("(image\\.tmdb\\.org/t/p/)w\\d+/"), "$1w780/"), at = t.optLong("at"),
             progress = if (finished) -1f else t.optDouble("progress", -1.0).toFloat(),
             intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(t.optString("resumeUrl").ifEmpty { t.optString("url") }))
                 .setPackage("com.home.tvbrowser"),
@@ -120,6 +122,7 @@ object WatchNext {
         host.contains("hotstar") -> "JioHotstar"
         host.contains("einthusan") -> "Einthusan"
         host.contains("youtube") -> "YouTube"
+        host.contains("tamilgun") -> "TamilGun"
         else -> host
     }
 

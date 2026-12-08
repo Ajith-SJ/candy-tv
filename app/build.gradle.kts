@@ -11,8 +11,8 @@ android {
         applicationId = "com.home.tvbrowser"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.10"
+        versionCode = 13
+        versionName = "1.12"
     }
 
     buildTypes {

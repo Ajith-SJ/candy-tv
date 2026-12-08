@@ -53,6 +53,7 @@ object Overlay {
         actions: List<Action> = emptyList(), timeoutMs: Long = 60_000, onTimeout: () -> Unit = {}, icon: Int = kind.icon,
         center: Boolean = false, countUpFrom: Long? = null,
     ): Unit { main.post {
+        watchScreen(c)
         if (current != null) {
             queue.addLast { show(c, kind, headline, detail, actions, timeoutMs, onTimeout, icon, center, countUpFrom) }
             return@post
@@ -149,6 +150,34 @@ object Overlay {
             if (current === card) { dismiss(c); if (!answered) onTimeout() }
         }, timeoutMs)
     } }
+
+    private var watching = false
+
+    /**
+     * The TV going off clears every card, shown or waiting. Their timeouts count uptime, which
+     * stands still while the TV sleeps, so a bedtime or sleep-timer card would otherwise still be
+     * there, long out of date, when the TV comes back on. No [show]'s onTimeout runs: nobody is
+     * watching any more, and turning the TV off was the answer.
+     */
+    fun watchScreen(c: Context) {
+        if (watching) return
+        watching = true
+        val app = c.applicationContext
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(x: Context, i: android.content.Intent) {
+                clearAll(app)
+                // A sleep timer's job is done once the TV is off.
+                if (Timers.endsAt(app, Timers.SLEEP) != null) Timers.cancel(app, Timers.SLEEP)
+            }
+        }
+        val f = android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF)
+        if (android.os.Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED)
+        else app.registerReceiver(r, f)
+    }
+
+    fun clearAll(c: Context) {
+        main.post { queue.clear(); dismiss(c) }
+    }
 
     fun dismiss(c: Context) {
         val v = current ?: return

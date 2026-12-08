@@ -20,6 +20,8 @@ class Stats(private val prefs: SharedPreferences) {
         var sub: String = "", var lang: String = "", var genre: String = "", var img: String = "",
         /** How far into the last episode or the movie (0..1), -1 when unknown. */
         var progress: Float = -1f,
+        /** Seconds into it, -1 when unknown. */
+        var pos: Double = -1.0,
     )
 
     private var browseMs = prefs.getLong(K_BROWSE, 0)
@@ -50,11 +52,11 @@ class Stats(private val prefs: SharedPreferences) {
                 val title = Title(
                     name, t.getString("site"), t.getString("url"), t.getLong("ms"), t.getLong("at"),
                     t.optString("sub"), t.optString("lang"), t.optString("genre"), t.optString("img"),
-                    t.optDouble("prog", -1.0).toFloat(),
+                    t.optDouble("prog", -1.0).toFloat(), t.optDouble("pos", -1.0),
                 )
                 val old = titles[key(name)]
                 if (old == null) titles[key(name)] = title
-                else { old.watchedMs += title.watchedMs; if (title.lastAt > old.lastAt) { old.lastAt = title.lastAt; old.url = title.url; old.progress = title.progress } }
+                else { old.watchedMs += title.watchedMs; if (title.lastAt > old.lastAt) { old.lastAt = title.lastAt; old.url = title.url; old.progress = title.progress; old.pos = title.pos } }
             }
         }
         prefs.getString(K_LANGS, null)?.let { raw ->
@@ -88,7 +90,10 @@ class Stats(private val prefs: SharedPreferences) {
                 watching.optString("genre").let { if (it.isNotEmpty()) t.genre = it }
                 watching.optString("img").let { if (it.startsWith("https://")) t.img = it }
                 val dur = watching.optDouble("dur")
-                if (!dur.isNaN() && dur > 0) t.progress = (watching.optDouble("pos", 0.0) / dur).toFloat().coerceIn(0f, 1f)
+                if (!dur.isNaN() && dur > 0) {
+                    t.pos = watching.optDouble("pos", 0.0)
+                    t.progress = (t.pos / dur).toFloat().coerceIn(0f, 1f)
+                }
             }
         }
         dirty = true
@@ -109,7 +114,7 @@ class Stats(private val prefs: SharedPreferences) {
                 trimmed.forEach {
                     put(JSONObject().put("name", it.name).put("site", it.site).put("url", it.url)
                         .put("ms", it.watchedMs).put("at", it.lastAt).put("sub", it.sub)
-                        .put("lang", it.lang).put("genre", it.genre).put("img", it.img).put("prog", it.progress.toDouble()))
+                        .put("lang", it.lang).put("genre", it.genre).put("img", it.img).put("prog", it.progress.toDouble()).put("pos", it.pos))
                 }
             }.toString())
             .putString(K_LANGS, JSONObject(langs as Map<*, *>).toString())
@@ -161,6 +166,14 @@ class Stats(private val prefs: SharedPreferences) {
         if (u.host.orEmpty().contains("hotstar") && p.size >= 4 && p[1] == "shows")
             return u.buildUpon().path(p.take(4).joinToString("/", prefix = "/")).query(null).build().toString()
         return t.url
+    }
+
+    /** Where to continue [url] from, in seconds: a film or episode left partway (not near the start). */
+    @Synchronized
+    fun resumeAt(url: String): Double? {
+        val u = url.substringBefore('#')
+        val t = titles.values.firstOrNull { it.url.substringBefore('#') == u } ?: return null
+        return t.pos.takeIf { it > 60 && t.progress in 0f..FINISHED }
     }
 
     private fun key(name: String) = name.lowercase(Locale.ROOT)

@@ -126,6 +126,13 @@ object Timers {
     class Receiver : BroadcastReceiver() {
         override fun onReceive(c0: Context, intent: Intent) {
             val c = c0.applicationContext
+            // The TV is off: nobody to tell. A card now would only wait there until the TV comes
+            // back on (hours later: "Good night, turning off in 30 s"). The timer is simply over.
+            if (!c.getSystemService(android.os.PowerManager::class.java).isInteractive) {
+                val which = intent.getIntExtra("which", TIMER)
+                if (which != WARN) { prefs(c).edit().remove("at$which").apply(); CandyService.refreshClock() }
+                return
+            }
             when (intent.getIntExtra("which", TIMER)) {
                 TIMER -> {
                     val min = minutes(c, TIMER)
