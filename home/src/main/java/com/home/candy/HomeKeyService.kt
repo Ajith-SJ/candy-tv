@@ -51,6 +51,7 @@ class HomeKeyService : AccessibilityService() {
         // Also runs after every restart of the TV: put back the reminders Android dropped.
         Bedtime.schedule(this)
         Overlay.watchScreen(this)   // the TV going off clears leftover cards
+        TripBanner.start(this)      // the train you picked, on top of every screen
         Plan.get(this)?.let { Plan.schedule(this, it) }
         Timers.restore(this)
         // Connected while a Candy screen is already up (after an update): it has its own big clock.
@@ -67,6 +68,7 @@ class HomeKeyService : AccessibilityService() {
         Soundbar.stopWatching()
         volumeHud?.remove()
         removeClock()
+        TripBanner.stop()
         instance = null
         super.onDestroy()
     }

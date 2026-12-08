@@ -62,12 +62,17 @@ object Plan {
     fun set(c: Context, t: Trip) {
         prefs(c).edit().putString("trip", t.toJson()).apply()
         schedule(c, t)
+        TripBanner.refresh()
     }
 
-    fun update(c: Context, t: Trip) = prefs(c).edit().putString("trip", t.toJson()).apply()
+    fun update(c: Context, t: Trip) {
+        prefs(c).edit().putString("trip", t.toJson()).apply()
+        TripBanner.refresh()
+    }
 
     fun clear(c: Context) {
         prefs(c).edit().remove("trip").apply()
+        TripBanner.refresh()
         val am = c.getSystemService(AlarmManager::class.java)
         listOf(STAGE_HEADS_UP, STAGE_LEAVE, STAGE_CHECK).forEach { am.cancel(pending(c, it)) }
     }

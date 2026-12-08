@@ -146,6 +146,7 @@ object Overlay {
         current = card
         currentWm = usedWm
         CandyService.refreshClock()
+        TripBanner.refresh()
         main.postDelayed({
             if (current === card) { dismiss(c); if (!answered) onTimeout() }
         }, timeoutMs)
@@ -185,6 +186,7 @@ object Overlay {
         runCatching { (currentWm ?: c.getSystemService(WindowManager::class.java)).removeView(v) }
         currentWm = null
         CandyService.refreshClock()
+        TripBanner.refresh()
         queue.removeFirstOrNull()?.let { next -> main.post(next) }
     }
 }
