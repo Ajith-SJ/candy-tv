@@ -63,6 +63,34 @@
   .chip div { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip .ep { font-size: 12px; color: var(--text); opacity: .8; }
   .chip small { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #frequent, #history { width: 100%; margin-top: 16px; display: none; }
+  #frequent.show, #history.show { display: block; }
+  #frequent h2, #history h2 { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: .08em;
+    text-transform: uppercase; margin: 0 0 8px 4px; display: flex; align-items: center; gap: 10px; }
+  #history h2 span { flex: 1; }
+  #ftiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  #ftiles .tile { padding: 10px 8px 9px; gap: 8px; }
+  #ftiles .tile img, #ftiles .tile .letter { width: 36px; height: 36px; }
+  #ftiles .tile small { color: var(--muted); font-size: 11px; }
+  .hbtn { background: transparent; color: var(--muted); border: 2px solid var(--card-hi); border-radius: 16px;
+    font-size: 13px; padding: 5px 14px; text-transform: none; letter-spacing: 0; }
+  .hbtn:hover { border-color: var(--lime); color: var(--lime); }
+  .hbtn.warn { border-color: #C62F3B; color: #ff8a8f; }
+  #hlist { background: var(--field); border-radius: 14px; padding: 4px 0; }
+  .day { color: var(--muted); font-size: 12px; padding: 8px 16px 2px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 6px 12px 6px 16px; color: inherit;
+    text-decoration: none; border: 2px solid transparent; border-radius: 10px; }
+  .row:hover { border-color: var(--lime); background: var(--card); }
+  .row img, .row .letter { width: 22px; height: 22px; border-radius: 50%; flex: none; background: var(--card); }
+  .row .letter { display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--lime); }
+  .row .tt { flex: 1; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .tt small { color: var(--muted); font-size: 12px; margin-left: 8px; }
+  .row time { color: var(--muted); font-size: 12px; flex: none; }
+  .row .x { width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font-size: 18px; visibility: hidden; flex: none; }
+  .row:hover .x { visibility: visible; }
+  .row .x:hover { background: var(--teal); color: #fff; }
+  #more { display: none; margin: 8px auto 4px; }
   #tip { margin-top: 14px; color: var(--muted); font-size: 12px; text-align: center; line-height: 1.6; }
   #tip b { color: var(--lime); font-weight: 500; }
 </style>
@@ -82,6 +110,13 @@
   </div>
   <form id="f"><input id="q" type="search" placeholder="Search Google or type a URL" autocomplete="off"></form>
   <div id="tiles"></div>
+  <section id="frequent"><h2>Frequently visited</h2><div id="ftiles"></div></section>
+  <section id="recent"><h2>Continue watching</h2><div class="chips" id="chips"></div></section>
+  <section id="history">
+    <h2><span>History</span><button class="hbtn" id="hclear">Clear history</button></h2>
+    <div id="hlist"></div>
+    <button class="hbtn" id="more">Show more</button>
+  </section>
   <section id="stats">
     <h2>Your stats <span id="since"></span></h2>
     <div class="nums">
@@ -91,7 +126,6 @@
       <div class="num"><b id="sBrowse">0 h</b><small>in Internet</small></div>
     </div>
   </section>
-  <section id="recent"><h2>Continue watching</h2><div class="chips" id="chips"></div></section>
   <div id="tip"><b>Arrows</b> move the pointer · <b>OK</b> clicks · hold <b>▲▼</b> near the edge to scroll ·
     <b>☆</b> pins the current page here</div>
 </main>
@@ -186,6 +220,80 @@
     document.getElementById('recent').classList.toggle('show', s.recent.length > 0);
   }
   renderStats();
+
+  // ---- Frequently visited and History (kept on the TV only)
+  function icon(host, label, cls) {
+    var img = document.createElement('img');
+    img.src = 'https://www.google.com/s2/favicons?sz=64&domain=' + encodeURIComponent(host);
+    img.onerror = function () {
+      var l = document.createElement('div');
+      l.className = 'letter'; l.textContent = (label || host || '?').charAt(0).toUpperCase();
+      img.replaceWith(l);
+    };
+    return img;
+  }
+  function when(t) {
+    var d = new Date(t), now = new Date();
+    var hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    return hm;
+  }
+  function dayLabel(t) {
+    var d = new Date(t); d.setHours(0, 0, 0, 0);
+    var today = new Date(); today.setHours(0, 0, 0, 0);
+    var diff = Math.round((today - d) / 86400000);
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, diff < 7 ? { weekday: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+  var shown = 10;
+  function renderHistory() {
+    var h = null;
+    try { h = JSON.parse(window.TVHome && TVHome.history ? TVHome.history() : 'null'); } catch (e) {}
+    if (!h) return;
+    var ft = document.getElementById('ftiles'); ft.innerHTML = '';
+    h.frequent.forEach(function (s) {
+      var a = document.createElement('a'); a.className = 'tile'; a.href = s.url;
+      a.appendChild(icon(s.host, s.host));
+      var n = document.createElement('span'); n.textContent = s.host; a.appendChild(n);
+      var c = document.createElement('small'); c.textContent = s.visits + ' visits'; a.appendChild(c);
+      var x = document.createElement('div'); x.className = 'x'; x.textContent = '×'; x.title = 'Forget this site';
+      x.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); TVHome.removeSite(s.host); renderHistory(); });
+      a.appendChild(x); ft.appendChild(a);
+    });
+    document.getElementById('frequent').classList.toggle('show', h.frequent.length > 0);
+
+    var list = document.getElementById('hlist'); list.innerHTML = '';
+    var lastDay = '';
+    h.pages.slice(0, shown).forEach(function (p) {
+      var day = dayLabel(p.at);
+      if (day !== lastDay) { var dd = document.createElement('div'); dd.className = 'day'; dd.textContent = day; list.appendChild(dd); lastDay = day; }
+      var a = document.createElement('a'); a.className = 'row'; a.href = p.url;
+      a.appendChild(icon(p.host, p.title || p.host));
+      var t = document.createElement('div'); t.className = 'tt'; t.textContent = p.title || p.url;
+      var hs = document.createElement('small'); hs.textContent = p.host; t.appendChild(hs);
+      a.appendChild(t);
+      var tm = document.createElement('time'); tm.textContent = when(p.at); a.appendChild(tm);
+      var x = document.createElement('div'); x.className = 'x'; x.textContent = '×'; x.title = 'Remove from history';
+      x.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); TVHome.removeHistory(p.url); renderHistory(); });
+      a.appendChild(x); list.appendChild(a);
+    });
+    document.getElementById('history').classList.toggle('show', h.pages.length > 0);
+    document.getElementById('more').style.display = h.pages.length > shown ? 'block' : 'none';
+  }
+  document.getElementById('more').addEventListener('click', function () { shown += 20; renderHistory(); });
+  // Clearing takes two presses, so one stray OK can't wipe it.
+  var clearArmed = 0;
+  document.getElementById('hclear').addEventListener('click', function () {
+    var b = this;
+    if (Date.now() - clearArmed < 4000) {
+      TVHome.clearHistory(); clearArmed = 0; b.textContent = 'Clear history'; b.classList.remove('warn'); renderHistory();
+      document.getElementById('frequent').classList.remove('show'); document.getElementById('history').classList.remove('show');
+      return;
+    }
+    clearArmed = Date.now(); b.textContent = 'Press again to clear everything'; b.classList.add('warn');
+    setTimeout(function () { if (clearArmed && Date.now() - clearArmed >= 4000) { clearArmed = 0; b.textContent = 'Clear history'; b.classList.remove('warn'); } }, 4100);
+  });
+  renderHistory();
 
   window.onVpn = function (on) { document.getElementById('vpn').classList.toggle('show', !on); };
   onVpn(window.TVHome ? TVHome.vpnOn() : true);

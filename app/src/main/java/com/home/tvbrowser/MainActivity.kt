@@ -64,6 +64,7 @@ class MainActivity : Activity(), CursorView.Listener {
 
     private lateinit var bookmarks: Bookmarks
     private lateinit var stats: Stats
+    private lateinit var history: History
     private lateinit var adBlock: AdBlocker
     private lateinit var desktopUa: String
     private lateinit var mobileUa: String
@@ -129,6 +130,7 @@ class MainActivity : Activity(), CursorView.Listener {
         webScale = resources.displayMetrics.density
         bookmarks = Bookmarks(prefs)
         stats = Stats(prefs)
+        history = History(prefs)
         adBlock = AdBlocker(this)
         desktopMode = prefs.getBoolean("desktop", true)
 
@@ -1006,6 +1008,9 @@ class MainActivity : Activity(), CursorView.Listener {
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            // Pages also rewrite their address as they leave (YouTube's "?themeRefresh"); only
+            // the page actually on screen goes into History.
+            if (!isReload && view.url == url) history.visit(url)
             onNavigated(url)
             view.evaluateJavascript(LITE_JS, null)
         }
@@ -1023,6 +1028,7 @@ class MainActivity : Activity(), CursorView.Listener {
 
         override fun onReceivedTitle(view: WebView, title: String?) {
             currentTitle = title ?: ""
+            view.url?.let { history.title(it, currentTitle) }
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterFullscreen(view, callback)
@@ -1089,6 +1095,25 @@ class MainActivity : Activity(), CursorView.Listener {
         fun remove(url: String) {
             if (isHome(currentUrl)) bookmarks.remove(url)
         }
+
+        /** Frequently visited sites (not already pinned) and the latest pages. */
+        @JavascriptInterface
+        fun history(): String = if (isHome(currentUrl)) {
+            val pinned = runCatching {
+                val a = org.json.JSONArray(bookmarks.toJson())
+                (0 until a.length()).mapNotNull { History.host(a.getJSONObject(it).getString("url")) }.toSet()
+            }.getOrDefault(emptySet())
+            history.toJson(pinned)
+        } else "null"
+
+        @JavascriptInterface
+        fun removeHistory(url: String) { if (isHome(currentUrl)) history.remove(url) }
+
+        @JavascriptInterface
+        fun removeSite(host: String) { if (isHome(currentUrl)) history.removeSite(host) }
+
+        @JavascriptInterface
+        fun clearHistory() { if (isHome(currentUrl)) history.clear() }
 
         @JavascriptInterface
         fun vpnOn(): Boolean = isHome(currentUrl) && isVpnConnected()
