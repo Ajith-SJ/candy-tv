@@ -48,6 +48,7 @@ import java.io.ByteArrayInputStream
 class MainActivity : Activity(), CursorView.Listener {
 
     private lateinit var root: FrameLayout
+    private lateinit var grid: PosterGrid
     private lateinit var toolbar: ViewGroup
     private lateinit var omnibox: EditText
     private lateinit var webHolder: FrameLayout
@@ -137,6 +138,7 @@ class MainActivity : Activity(), CursorView.Listener {
         setupUserAgents()
         setupWebView()
         setupToolbar()
+        setupTvView()
 
         cursor.listener = this
         btnVpn.setOnClickListener { openVpnApp(reconnect = vpnOn != true) }
@@ -298,6 +300,7 @@ class MainActivity : Activity(), CursorView.Listener {
         findViewById<View>(R.id.btn_home).setOnClickListener { load(HOME); focusPage() }
         btnStar.setOnClickListener { toggleBookmark() }
         btnUa.setOnClickListener { toggleDesktop() }
+        findViewById<View>(R.id.btn_tv).setOnClickListener { if (!grid.isShowing) scanPage(manual = true) }
 
         omnibox.setOnEditorActionListener { _, actionId, event ->
             val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
@@ -414,6 +417,152 @@ class MainActivity : Activity(), CursorView.Listener {
             else String.format(java.util.Locale.ROOT, "%d:%02d", s / 60, s % 60))
     }
 
+    // ---------------------------------------------------------------- TV view
+
+    /** A list was asked for from the grid (a section, the next page, a search, Back): show it there. */
+    private var gridWanted = false
+    /** The list page left with "Website": not covered again until you go elsewhere. */
+    private var gridDeclined: String? = null
+    private var playerMode = false
+    private var playerIndex = 0
+
+    /** Sites that open in TV view by themselves: the ones you used it on. */
+    private val tvSites by lazy { (prefs.getStringSet("tv_sites", null).orEmpty() + TV_SITES).toMutableSet() }
+
+    private fun setupTvView() {
+        grid = PosterGrid(this, root, { web.settings.userAgentString }, object : PosterGrid.Listener {
+            override fun onOpenItem(url: String) { gridWanted = false; grid.hide(); load(url) }
+            override fun onOpenList(url: String) { gridWanted = true; grid.showLoading(); load(url) }
+            override fun onSearch() = askSearch()
+            override fun onWebsite() { gridDeclined = currentUrl; grid.hide(); focusPage() }
+            override fun decodeInPage(url: String, width: Int, done: (Bitmap?) -> Unit) = pageThumb(url, width, done)
+        })
+    }
+
+    /**
+     * Has the page draw a picture into a JPEG for the grid: the web engine reads formats this
+     * TV's Android can't (AVIF). Only the site's own pictures (others can't be read back).
+     */
+    private fun pageThumb(url: String, width: Int, done: (Bitmap?) -> Unit, tries: Int = 0) {
+        val js = THUMB_JS.replace("__U__", JSONObject.quote(url)).replace("__W__", width.toString())
+        web.evaluateJavascript(js) { res ->
+            val r = runCatching { org.json.JSONTokener(res).nextValue() as? String }.getOrNull()
+            when {
+                r == null -> if (tries < 15) handler.postDelayed({ pageThumb(url, width, done, tries + 1) }, 400) else done(null)
+                r.startsWith("data:image") -> {
+                    val bytes = android.util.Base64.decode(r.substringAfter(","), android.util.Base64.DEFAULT)
+                    done(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+                }
+                else -> done(null)
+            }
+        }
+    }
+
+    private val scanRunnable = Runnable { scanPage(manual = false) }
+
+    private fun maybeScan(url: String) {
+        if (!gridWanted && siteRoot(url) !in tvSites) return
+        handler.removeCallbacks(scanRunnable)
+        // Lists often fill in just after the page reports loaded.
+        handler.postDelayed(scanRunnable, 900)
+    }
+
+    /** Shows the page's posters as the grid, or failing that its video player full screen. */
+    private fun scanPage(manual: Boolean) {
+        val url = currentUrl
+        if (!url.startsWith("http")) {
+            if (manual) showOsd("TV view works on websites")
+            if (gridWanted) { gridWanted = false; grid.hide(); focusPage() }
+            return
+        }
+        web.evaluateJavascript(POSTERS_JS) { res ->
+            if (currentUrl != url) return@evaluateJavascript
+            val page = runCatching { JSONObject(org.json.JSONTokener(res).nextValue() as String) }.getOrNull()
+            val n = page?.optJSONArray("items")?.length() ?: 0
+            val q = Uri.parse(url)
+            val search = q.getQueryParameter("s") != null || q.getQueryParameter("q") != null || q.path.orEmpty().contains("search")
+            val wanted = gridWanted
+            gridWanted = false
+            val isList = page != null && (n >= 6 || ((search || manual || wanted) && n >= 1))
+            if (isList && (manual || wanted || url != gridDeclined)) {
+                grid.show(page!!, url)
+                cursor.hideNow()
+                if (manual) rememberTvSite(url)
+            } else {
+                if (grid.isShowing) { grid.hide(); focusPage() }
+                if (manual || siteRoot(url) in tvSites) enterPlayerMode(auto = !manual)
+            }
+        }
+    }
+
+    private fun rememberTvSite(url: String) {
+        val root = siteRoot(url) ?: return
+        if (tvSites.add(root)) prefs.edit().putStringSet("tv_sites", tvSites - TV_SITES.toSet()).apply()
+    }
+
+    /** Back in the grid: the previous page, shown in the grid again if it's a list. */
+    private fun gridBack() {
+        if (web.canGoBack()) { gridWanted = true; grid.showLoading(); web.goBack() }
+        else { grid.hide(); focusPage() }
+    }
+
+    private fun askSearch() {
+        val input = EditText(this).apply {
+            setSingleLine(); hint = "Film or actor"; imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Search " + Uri.parse(currentUrl).host.orEmpty().removePrefix("www."))
+            .setView(input)
+            .setPositiveButton("Search") { _, _ -> runSearch(input.text.toString()) }
+            .setNegativeButton("Cancel", null)
+            .create()
+        input.setOnEditorActionListener { _, _, _ -> dialog.dismiss(); runSearch(input.text.toString()); true }
+        dialog.show()
+        input.requestFocus()
+        input.postDelayed({ imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT) }, 200)
+    }
+
+    private fun runSearch(q: String) {
+        if (q.isBlank()) return
+        gridWanted = true
+        grid.showLoading()
+        web.evaluateJavascript(SEARCH_JS.replace("__Q__", JSONObject.quote(q.trim()))) { ok ->
+            if (ok != "true") { gridWanted = false; grid.hide(); focusPage(); showOsd("This site has no search box") }
+        }
+    }
+
+    /** The page's video player (index-th, cycling) fills the screen; the toolbar steps aside. */
+    private fun enterPlayerMode(auto: Boolean, index: Int = 0) {
+        web.evaluateJavascript(PLAYER_JS.replace("__A__", index.toString())) { res ->
+            val r = res?.trim('"').orEmpty()
+            if (r.isEmpty() || r == "none" || r == "null") { if (!auto) showOsd("No video player on this page"); return@evaluateJavascript }
+            val first = !playerMode
+            playerMode = true
+            playerIndex = index
+            toolbar.visibility = View.GONE
+            cursor.hideNow()
+            showOsd(if (first) "OK  play/pause   ◀ ▶  skip   ▲  other player   ▼  pointer   Back  page" else "Player $r")
+        }
+    }
+
+    private fun exitPlayerMode() {
+        if (!playerMode) return
+        playerMode = false
+        toolbar.visibility = View.VISIBLE
+        web.evaluateJavascript(PLAYER_JS.replace("__A__", "'off'"), null)
+    }
+
+    /** OK in player view: play/pause the video, or press the player's own play button if it has none yet. */
+    private fun playerToggle() {
+        web.evaluateJavascript(PLAYER_PP_JS) { res ->
+            when (res?.trim('"')) {
+                "playing" -> showOsd("▶  Playing")
+                "paused" -> showOsd("❚❚  Paused")
+                else -> onCursorClick(cursor.width / 2f, cursor.height / 2f)
+            }
+        }
+    }
+
     private fun onNavigated(url: String) {
         currentUrl = url
         showUrl(url)
@@ -494,6 +643,13 @@ class MainActivity : Activity(), CursorView.Listener {
         val code = e.keyCode
         val down = e.action == KeyEvent.ACTION_DOWN
 
+        // TV view's grid is ordinary Android views: arrows move between posters by themselves.
+        if (grid.isShowing && customView == null) {
+            if (code == KeyEvent.KEYCODE_BACK) { if (!down) gridBack(); return true }
+            if (code in MEDIA_KEYS) return true
+            return super.dispatchKeyEvent(e)
+        }
+
         if (code in MEDIA_KEYS) {
             if (down && e.repeatCount == 0) mediaKey(code)
             return true
@@ -512,6 +668,18 @@ class MainActivity : Activity(), CursorView.Listener {
                 if (!down) { vpnKeyArmed = false; hideNotice.run(); openVpnApp(reconnect = true) }
                 return true
             }
+        }
+
+        // Player view: the remote drives the video, as in a TV app.
+        if (playerMode && customView == null && !cursor.isShowing && code in DPAD_KEYS) {
+            if (down && e.repeatCount == 0) when (code) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> videoCommand("-10")
+                KeyEvent.KEYCODE_DPAD_RIGHT -> videoCommand("10")
+                KeyEvent.KEYCODE_DPAD_UP -> enterPlayerMode(auto = false, index = playerIndex + 1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> cursor.show()
+                else -> playerToggle()
+            }
+            return true
         }
 
         if (toolbar.hasFocus()) return toolbarKey(e)
@@ -567,6 +735,12 @@ class MainActivity : Activity(), CursorView.Listener {
         when {
             customView != null && cursor.isShowing -> closeMenuMode()
             customView != null -> exitFullscreen()
+            playerMode && cursor.isShowing -> cursor.hideNow()
+            // In TV view, Back from a film goes straight back to the list it came from.
+            playerMode && web.canGoBack() && siteRoot(currentUrl) in tvSites -> {
+                exitPlayerMode(); gridWanted = true; grid.showLoading(); web.goBack()
+            }
+            playerMode -> { exitPlayerMode(); focusPage() }
             toolbar.hasFocus() -> focusPage()
             web.canGoBack() -> web.goBack()
             !isHome(currentUrl) -> load(HOME)
@@ -593,6 +767,7 @@ class MainActivity : Activity(), CursorView.Listener {
                 "playing" -> showOsd("▶  Playing")
                 "paused" -> showOsd("❚❚  Paused")
                 "seek" -> showOsd(if (arg.startsWith("-")) "⟲  10 s" else "10 s  ⟳")
+                "frame" -> showOsd(if (arg == "'pp'") "▶ ❚❚" else if (arg.startsWith("-")) "⟲  10 s" else "10 s  ⟳")
                 else -> {
                     // Video is in a frame we can't script: let the site's own player handle keys.
                     val key = when (arg) {
@@ -971,6 +1146,8 @@ class MainActivity : Activity(), CursorView.Listener {
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            exitPlayerMode()
+            if (!gridWanted) grid.hide()
             if (!toolbar.hasFocus() && customView == null) resetInputConnection()
             val host = Uri.parse(url).host.orEmpty()
             if (vpnOn == false && VPN_SITES.any { host == it || host.endsWith(".$it") } && !isSameSite(url, currentUrl)) {
@@ -986,6 +1163,7 @@ class MainActivity : Activity(), CursorView.Listener {
             onNavigated(url)
             view.evaluateJavascript(LITE_JS, null)
             resumeIfAsked(url)
+            maybeScan(url)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -1011,6 +1189,7 @@ class MainActivity : Activity(), CursorView.Listener {
             // Pages also rewrite their address as they leave (YouTube's "?themeRefresh"); only
             // the page actually on screen goes into History.
             if (!isReload && view.url == url) history.visit(url)
+            if (gridWanted) maybeScan(url)
             onNavigated(url)
             view.evaluateJavascript(LITE_JS, null)
         }
@@ -1133,6 +1312,155 @@ class MainActivity : Activity(), CursorView.Listener {
         private val VPN_SITES = listOf("hotstar.com", "jiohotstar.com")
         /** Known click hijackers, guarded from the first visit (more are learned: guard()). */
         private val GUARDED_SITES = listOf("tamilgun.now", "arivumani.net")
+        /** Sites that open in TV view from the start (more are added when you use it). */
+        private val TV_SITES = listOf("tamilgun.now")
+
+        /** The page's picture links (posters), its sections, next page and search, for TV view. */
+        private const val POSTERS_JS = """(function(){
+  var here = location.href.split('#')[0];
+  function abs(u){ try { return new URL(u, location.href).href; } catch (e) { return ''; } }
+  function site(h){ return h.split('.').slice(-2).join('.'); }
+  var mySite = site(location.hostname);
+  function picture(a){
+    var im = a.querySelector('img'), src = '';
+    if (im) {
+      src = im.currentSrc || im.src || '';
+      ['data-src','data-lazy-src','data-original','data-srcset','srcset'].forEach(function(k){
+        var v = im.getAttribute(k);
+        if (v && (!src || /^data:|placeholder|blank|lazy|spacer/i.test(src))) src = v.trim().split(/[\s,]+/)[0];
+      });
+    }
+    if (!src) {
+      var els = [a].concat([].slice.call(a.querySelectorAll('[style*="url("],[data-bg],[data-background]')));
+      for (var i = 0; i < els.length && !src; i++) {
+        var e = els[i], m = ((e.getAttribute('style') || '') + ' url(' + (e.getAttribute('data-bg') || e.getAttribute('data-background') || '') + ')')
+          .match(/url\(\s*["']?([^"')\s]+)/);
+        if (m && m[1]) src = m[1];
+      }
+    }
+    src = src ? abs(src) : '';
+    return /^https?:/.test(src) ? src : '';
+  }
+  function title(a, im){
+    var t = a.getAttribute('title') || a.getAttribute('aria-label') || '';
+    if (!t) { var h = a.querySelector('h1,h2,h3,h4,h5,.title,[class*="title"]'); if (h) t = h.innerText; }
+    if (!t) t = (a.innerText || '').trim();
+    if (!t && im) t = im.alt || im.title || '';
+    if (!t) { var c = a.closest('article,li,.item,[class*="item"],[class*="card"],[class*="post"]');
+      if (c) { var h2 = c.querySelector('h1,h2,h3,h4,.title,[class*="title"]'); if (h2) t = h2.innerText; } }
+    return t.replace(/\s+/g, ' ').trim().slice(0, 90);
+  }
+  var seen = {}, items = [];
+  [].forEach.call(document.querySelectorAll('a[href]'), function(a){
+    var href = a.href.split('#')[0];
+    if (!/^https?:/.test(href) || href === here || seen[href]) return;
+    var u; try { u = new URL(href); } catch (e) { return; }
+    if (site(u.hostname) !== mySite) return;                   // ads and other sites
+    var img = picture(a); if (!img) return;
+    var im = a.querySelector('img'), r = (im || a).getBoundingClientRect();
+    if (r.width < 70 || r.height < 70 || r.width > r.height * 3.5) return;   // icons, logos, banners
+    if (u.pathname === '/' || u.pathname === '') return;
+    var cs = getComputedStyle(a); if (cs.display === 'none' || cs.visibility === 'hidden') return;
+    seen[href] = 1;
+    items.push({u: href, i: img, t: title(a, im), w: Math.round(r.width), h: Math.round(r.height)});
+  });
+  var next = document.querySelector('link[rel=next],a[rel=next],a.next.page-numbers,a.nextpostslink,.pagination a.next,.nav-previous a');
+  if (!next) next = [].find.call(document.querySelectorAll('a[href]'), function(a){
+    return /^(next|next page|older posts|»|›|>|next ›|next »)$/i.test((a.innerText || '').trim()); });
+  // The site's sections: button-like links with a short name (Home, HD Movies, Web Series).
+  var sections = [], sseen = {};
+  [].forEach.call(document.querySelectorAll('a[href]'), function(a){
+    var href = a.href.split('#')[0], t = (a.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!/^https?:/.test(href) || sseen[href] || seen[href] || t.length < 3 || t.length > 24 || a.querySelector('img')) return;
+    var u; try { u = new URL(href); } catch (e) { return; }
+    if (site(u.hostname) !== mySite || u.search) return;
+    var r = a.getBoundingClientRect();
+    if (r.width < 80 || r.height < 30) return;
+    sseen[href] = 1; sections.push({u: href, t: t});
+  });
+  var search = !!document.querySelector('input[type=search],input[name=s],input[name=q],input[name=search]');
+  var name = ((document.querySelector('meta[property="og:site_name"]') || {}).content || '').split(/ [-|–—:] /)[0].trim()
+    || location.hostname.replace(/^www\./, '');
+  return JSON.stringify({items: items, sections: sections.slice(0, 12), next: next ? next.href : '', search: search, site: name, title: document.title});
+})()"""
+
+        /** Starts drawing __U__ into a JPEG (no more than __W__ px wide); null until ready, 'x' if it can't. */
+        private const val THUMB_JS = """(function(u, w){
+            var all = window.__tvThumbs || (window.__tvThumbs = {});
+            if (u in all) return all[u];
+            all[u] = null;
+            var im = new Image();
+            im.onload = function(){
+              try {
+                var c = document.createElement('canvas'), k = Math.min(1, w / im.naturalWidth);
+                c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+                c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+                all[u] = c.toDataURL('image/jpeg', 0.85);
+              } catch (e) { all[u] = 'x'; }
+            };
+            im.onerror = function(){ all[u] = 'x'; };
+            im.src = u;
+            return null;
+        })(__U__, __W__)"""
+
+        /** Types __Q__ into the site's own search box and sends it; false when there is none. */
+        private const val SEARCH_JS = """(function(q){
+            var i = document.querySelector('input[type=search],input[name=s],input[name=q],input[name=search]');
+            if (!i) return false;
+            var name = i.name || 's', f = i.form;
+            if (f && (f.method || 'get').toLowerCase() === 'get') {
+              var u = new URL(f.getAttribute('action') || location.href, location.href), p = new URLSearchParams(new FormData(f));
+              p.set(name, q); u.search = p.toString(); location.href = u.href; return true;
+            }
+            if (f) { i.value = q; f.submit(); return true; }
+            location.href = location.origin + '/?' + name + '=' + encodeURIComponent(q); return true;
+        })(__Q__)"""
+
+        /**
+         * Player view: the page's __A__-th big player (a frame or a video, cycling) fixed over the
+         * whole page; 'off' puts it back. Returns "2 of 3 · host" or "none".
+         */
+        private const val PLAYER_JS = """(function(a){
+            var old = document.querySelector('[data-tv-player]');
+            if (old) { old.setAttribute('style', old.getAttribute('data-tv-style') || ''); old.removeAttribute('data-tv-player'); }
+            document.documentElement.classList.remove('tv-player');
+            if (a === 'off') return 'off';
+            var c = [].filter.call(document.querySelectorAll('iframe,video'), function(e){
+              var r = e.getBoundingClientRect(), s = getComputedStyle(e);
+              return r.width >= innerWidth * 0.4 && r.height >= 150 && s.display !== 'none' && s.visibility !== 'hidden';
+            });
+            if (!c.length) return 'none';
+            var i = a % c.length, e = c[i];
+            e.setAttribute('data-tv-style', e.getAttribute('style') || '');
+            e.setAttribute('data-tv-player', '1');
+            e.style.cssText += ';position:fixed!important;left:0!important;top:0!important;width:100vw!important;' +
+              'height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;border:0!important;' +
+              'transform:none!important;z-index:2147483647!important;background:#000!important';
+            if (!document.getElementById('tv-player-css')) {
+              var st = document.createElement('style'); st.id = 'tv-player-css';
+              st.textContent = 'html.tv-player,html.tv-player body{overflow:hidden!important}';
+              (document.head || document.documentElement).appendChild(st);
+            }
+            document.documentElement.classList.add('tv-player');
+            var host = ''; try { host = new URL(e.src || e.currentSrc).hostname.replace(/^www\./, ''); } catch (x) {}
+            return (i + 1) + ' of ' + c.length + (host ? ' · ' + host : '');
+        })(__A__)"""
+
+        /** OK in player view: 'playing'/'paused', or 'tap' when its player has no video to drive yet. */
+        private const val PLAYER_PP_JS = """(function(){
+            var e = document.querySelector('[data-tv-player]');
+            if (!e) return 'tap';
+            if (e.tagName === 'VIDEO') { if (e.paused) { e.play(); return 'playing'; } e.pause(); return 'paused'; }
+            var fv = window.__tvFrameVid, src = window.__tvFrameSrc, w = e.contentWindow;
+            if (!fv || !src || Date.now() - fv.at > 10000) return 'tap';
+            // The reporting player must be inside this frame (or be it).
+            for (var s = src, k = 0; k < 5 && s; k++) {
+              if (s === w) { src.postMessage({__tvCmd: 'pp'}, '*'); return fv.on ? 'paused' : 'playing'; }
+              try { if (s === s.parent) break; s = s.parent; } catch (x) { break; }
+            }
+            return 'tap';
+        })()"""
+
         private val NEVER_GUARDED = listOf("youtube.com", "google.com", "einthusan.tv", "netflix.com", "primevideo.com")
         private const val VPN_ACTION_RECENT = "com.expressvpn.vpn.home.action_quick_recent_location"
 
@@ -1169,7 +1497,12 @@ class MainActivity : Activity(), CursorView.Listener {
             if(window.__tvTouched) __tvTouched();
             var v=[].slice.call(document.querySelectorAll('video')).filter(function(x){return x.readyState>0})
               .sort(function(x,y){return y.clientWidth*y.clientHeight-x.clientWidth*x.clientHeight})[0];
-            if(!v) return 'none';
+            if(!v){
+              // A player in another site's frame that reported lately (LITE_JS): ask it.
+              var fv=window.__tvFrameVid, src=window.__tvFrameSrc;
+              if(fv && src && Date.now()-fv.at<10000){ src.postMessage({__tvCmd:a},'*'); return 'frame'; }
+              return 'none';
+            }
             if(a==='pp'){ if(v.paused){v.play();return 'playing'} v.pause(); return 'paused'; }
             v.currentTime=Math.max(0,v.currentTime+a); return 'seek';
         })(__ARG__)"""
@@ -1294,7 +1627,7 @@ class MainActivity : Activity(), CursorView.Listener {
             }
             // Players reset the time when they load the stream, so the jump waits until it plays.
             var seekTo = 0;
-            setInterval(function(){
+            function report(){
               var v = longest();
               if (v && seekTo && !v.paused && v.readyState > 2) {
                 if (v.currentTime < seekTo - 30) v.currentTime = seekTo;
@@ -1302,7 +1635,8 @@ class MainActivity : Activity(), CursorView.Listener {
               }
               if (v) try { top.postMessage({__tvVid: {pos: v.currentTime, dur: v.duration,
                 on: !v.paused && !v.ended && !v.muted && v.volume > 0}}, '*'); } catch (e) {}
-            }, 3000);
+            }
+            setInterval(report, 3000);
             window.addEventListener('message', function(e){
               var d = e.data;
               if (!d || typeof d !== 'object') return;
@@ -1310,8 +1644,9 @@ class MainActivity : Activity(), CursorView.Listener {
                 // Several players (servers) report: the one playing counts, else the latest.
                 var all = window.__tvFrames || (window.__tvFrames = new Map()), now = Date.now(), best = null;
                 d.__tvVid.at = now; all.set(e.source, d.__tvVid);
-                all.forEach(function(v){ if (now - v.at < 20000 && (!best || (v.on && !best.on) || (v.on === best.on && v.at > best.at))) best = v; });
-                window.__tvFrameVid = best;
+                var bestSrc = null;
+                all.forEach(function(v, src){ if (now - v.at < 20000 && (!best || (v.on && !best.on) || (v.on === best.on && v.at > best.at))) { best = v; bestSrc = src; } });
+                window.__tvFrameVid = best; window.__tvFrameSrc = bestSrc;
                 // Pages often carry several players (servers): each gets the time once, and the
                 // one you play jumps there. Done once one plays past it.
                 var t = window.__tvResume, told = window.__tvTold || (window.__tvTold = new Set());
@@ -1319,6 +1654,16 @@ class MainActivity : Activity(), CursorView.Listener {
                 else if (t && e.source && !told.has(e.source)) { told.add(e.source); e.source.postMessage({__tvSeek: t}, '*'); }
               }
               if (typeof d.__tvSeek === 'number') seekTo = d.__tvSeek;
+              // The remote, from the browser (play/pause or a skip in seconds), for this frame's player.
+              if (d.__tvCmd !== undefined && window !== top) {
+                var v = longest() || [].find.call(document.querySelectorAll('video'), function(x){ return x.readyState > 0; });
+                if (v) {
+                  if (d.__tvCmd === 'pp') { if (v.paused) v.play(); else v.pause(); }
+                  else if (typeof d.__tvCmd === 'number') v.currentTime = Math.max(0, v.currentTime + d.__tvCmd);
+                  setTimeout(report, 300);
+                } else [].forEach.call(document.querySelectorAll('iframe'), function(f){
+                  try { f.contentWindow.postMessage(d, '*'); } catch (x) {} });
+              }
             });
 
             // Google's and YouTube's cookie window (EU, so whenever the VPN is off) covers the
