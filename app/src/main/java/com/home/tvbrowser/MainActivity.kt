@@ -1544,12 +1544,14 @@ class MainActivity : Activity(), CursorView.Listener {
          * Hotstar over the VPN: every video piece takes ~1 s to start arriving, so the player's
          * speed guess stays tiny and it sits at 240p although the line carries 1080p (2-3 Mbit/s).
          * Its player is Shaka (window.HSPlayer.shaka): catch each player instance and give its
-         * quality picker a floor of 1080p. If the buffer runs low the floor steps down (720p,
-         * then none) and climbs back after the buffer has stayed full for half a minute.
+         * quality picker a floor of 1080p. Only a real hold-up mid-play steps the floor down
+         * (720p, then none): the empty buffer of a new episode or a skip is ignored for 40 s.
+         * The floor climbs back after the buffer stays full for 30 s, and every new episode
+         * starts again at 1080p.
          */
         private const val FORCE_HD_JS = """(function(){
             if (window.__tvHd) return; window.__tvHd = true;
-            var STEPS = [1080, 720, 0], players = [];
+            var STEPS = [1080, 720, 0], GRACE = 40000, players = [];
             function hook(){
               var S = window.shaka || (window.HSPlayer && window.HSPlayer.shaka);
               var proto = S && S.Player && S.Player.prototype;
@@ -1560,7 +1562,7 @@ class MainActivity : Activity(), CursorView.Listener {
                 var f = proto[m];
                 if (typeof f !== 'function' || m === 'constructor') return;
                 proto[m] = function(){
-                  if (players.indexOf(this) < 0) { players.push(this); this.__tvStep = -1; this.__tvFull = 0; }
+                  if (players.indexOf(this) < 0) players.push(this);
                   return f.apply(this, arguments);
                 };
               });
@@ -1573,22 +1575,27 @@ class MainActivity : Activity(), CursorView.Listener {
               return 0;
             }
             function set(p, step){
-              p.__tvStep = step;
+              p.__tvStep = step; p.__tvFull = 0; p.__tvSince = Date.now();
               try { p.configure({abr: {restrictions: {minHeight: STEPS[step]}}}); } catch (e) {}
             }
-            var timer = setInterval(function(){
+            setInterval(function(){
               if (!hook()) return;
+              var now = Date.now();
               players = players.filter(function(p){ try { return !!p.getMediaElement(); } catch (e) { return false; } });
               players.forEach(function(p){
-                var v = p.getMediaElement();
-                if (p.__tvStep < 0) { set(p, 0); return; }
-                if (v.paused || v.readyState < 2) return;
-                var b = ahead(v);
-                if (b < 8 && p.__tvStep < STEPS.length - 1) { set(p, p.__tvStep + 1); p.__tvFull = 0; return; }
+                var v = p.getMediaElement(), uri = null;
+                try { uri = p.getAssetUri(); } catch (e) {}
+                if (uri !== p.__tvUri) { p.__tvUri = uri; set(p, 0); }
+                if (v.seeking || Math.abs(v.currentTime - (p.__tvT || 0)) > 15) p.__tvSince = now;
+                p.__tvT = v.currentTime;
+                if (v.paused || now - p.__tvSince < GRACE) return;
+                var b = ahead(v), stalled = v.readyState < 3 || b < 3;
+                try { stalled = stalled || p.isBuffering(); } catch (e) {}
+                if (stalled) { if (p.__tvStep < STEPS.length - 1) set(p, p.__tvStep + 1); return; }
                 p.__tvFull = b >= 25 ? p.__tvFull + 1 : 0;
-                if (p.__tvFull >= 6 && p.__tvStep > 0) { set(p, p.__tvStep - 1); p.__tvFull = 0; }
+                if (p.__tvFull >= 10 && p.__tvStep > 0) set(p, p.__tvStep - 1);
               });
-            }, 5000);
+            }, 3000);
         })();"""
 
         /**
