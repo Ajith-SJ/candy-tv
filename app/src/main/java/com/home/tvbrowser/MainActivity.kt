@@ -151,7 +151,8 @@ class MainActivity : Activity(), CursorView.Listener {
         root.viewTreeObserver.addOnGlobalLayoutListener { updateCursorBounds() }
 
         guardedSites.forEach { addGuardScript(it) }
-        val start = intent?.dataString?.also { askResume(it) } ?: prefs.getString("last_url", null) ?: HOME
+        val start = intent?.dataString ?: prefs.getString("last_url", null) ?: HOME
+        askResume(start)
         load(start)
         focusPage()
         handler.postDelayed(keepAwakeCheck, KEEP_AWAKE_INTERVAL_MS)
@@ -285,7 +286,7 @@ class MainActivity : Activity(), CursorView.Listener {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, LITE_JS, setOf("*"))
             val hd = VPN_SITES.flatMap { listOf("https://$it", "https://*.$it") }.toSet()
-            WebViewCompat.addDocumentStartJavaScript(web, FORCE_HD_JS, hd)
+            WebViewCompat.addDocumentStartJavaScript(web, FORCE_HD_JS + PROFILE_JS, hd)
         }
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
@@ -402,22 +403,27 @@ class MainActivity : Activity(), CursorView.Listener {
     private var resumeAsked: Pair<String, Double>? = null
 
     private fun askResume(url: String) {
-        val host = Uri.parse(url).host.orEmpty()
-        // JioHotstar and YouTube continue by themselves, per account.
-        if (host.contains("hotstar") || host.contains("youtube")) return
+        // YouTube continues by itself, per account. (JioHotstar's web player starts an episode
+        // opened by its address from the beginning, so it is continued here too.)
+        if (Uri.parse(url).host.orEmpty().contains("youtube")) return
         resumeAsked = stats.resumeAt(url)?.let { url to it }
     }
 
+    /** Also called as a site moves to its player without loading a page (JioHotstar, after "Who's watching?"). */
     private fun resumeIfAsked(url: String) {
         val (want, at) = resumeAsked ?: return
-        if (url.substringBefore('#') != want.substringBefore('#')) return
+        if (!Stats.sameVideo(url, want)) return
         resumeAsked = null
         web.evaluateJavascript("window.__tvResume=$at", null)
         val s = at.toLong()
-        showOsd("Press play: it continues from " +
-            if (s >= 3600) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
-            else String.format(java.util.Locale.ROOT, "%d:%02d", s / 60, s % 60))
+        val time = if (s >= 3600) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+            else String.format(java.util.Locale.ROOT, "%d:%02d", s / 60, s % 60)
+        // JioHotstar plays by itself; other sites mostly wait for play.
+        showOsd(if (isVpnSite(url)) "Continuing from $time" else "Press play: it continues from $time")
     }
+
+    private fun isVpnSite(url: String) =
+        (History.host(url) ?: "").let { h -> VPN_SITES.any { h == it || h.endsWith(".$it") } }
 
     // ---------------------------------------------------------------- TV view
 
@@ -1164,8 +1170,7 @@ class MainActivity : Activity(), CursorView.Listener {
             setLoading(false)
             onNavigated(url)
             view.evaluateJavascript(LITE_JS, null)
-            if ((History.host(url) ?: "").let { h -> VPN_SITES.any { h == it || h.endsWith(".$it") } })
-                view.evaluateJavascript(FORCE_HD_JS, null)
+            if (isVpnSite(url)) view.evaluateJavascript(FORCE_HD_JS + PROFILE_JS, null)
             resumeIfAsked(url)
             maybeScan(url)
         }
@@ -1196,6 +1201,7 @@ class MainActivity : Activity(), CursorView.Listener {
             if (gridWanted) maybeScan(url)
             onNavigated(url)
             view.evaluateJavascript(LITE_JS, null)
+            resumeIfAsked(url)
         }
 
         override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
@@ -1539,6 +1545,22 @@ class MainActivity : Activity(), CursorView.Listener {
             for(var e=document.elementFromPoint(x,y);e;e=e.parentElement) if(e.scrollTop>0) return false;
             return (document.scrollingElement||document.documentElement).scrollTop<=0;
         })(__X__,__Y__)"""
+
+        /**
+         * JioHotstar asks "Who's watching?" on every visit, which stops an episode opened from
+         * Candy. Its cookie names the profile used last (userPID): that one is chosen, once per
+         * visit to the picker. A profile with a PIN still asks for it.
+         */
+        private const val PROFILE_JS = """(function(){
+            if (window.__tvProfile) return; window.__tvProfile = true;
+            var last = 0;
+            setInterval(function(){
+              if (location.pathname.indexOf('/onboarding/profile') < 0 || Date.now() - last < 10000) return;
+              var m = document.cookie.match(/(?:^|; )userPID=([^;]+)/);
+              var el = m && document.getElementById(decodeURIComponent(m[1]));
+              if (el) { last = Date.now(); el.click(); }
+            }, 700);
+        })();"""
 
         /**
          * Hotstar over the VPN: every video piece takes ~1 s to start arriving, so the player's

@@ -171,8 +171,7 @@ class Stats(private val prefs: SharedPreferences) {
     /** Where to continue [url] from, in seconds: a film or episode left partway (not near the start). */
     @Synchronized
     fun resumeAt(url: String): Double? {
-        val u = url.substringBefore('#')
-        val t = titles.values.firstOrNull { it.url.substringBefore('#') == u } ?: return null
+        val t = titles.values.firstOrNull { sameVideo(it.url, url) } ?: return null
         return t.pos.takeIf { it > 60 && t.progress in 0f..FINISHED }
     }
 
@@ -190,6 +189,17 @@ class Stats(private val prefs: SharedPreferences) {
     ).joinToString(" · ")
 
     companion object {
+        /**
+         * The same programme's address. JioHotstar adds and drops its "?episodeNumber=…" part
+         * along the way (the episode's id is in the path), so there only the path counts.
+         */
+        fun sameVideo(a: String, b: String): Boolean {
+            val x = a.substringBefore('#'); val y = b.substringBefore('#')
+            if (x == y) return true
+            return android.net.Uri.parse(x).host.orEmpty().contains("hotstar") &&
+                x.substringBefore('?').trimEnd('/') == y.substringBefore('?').trimEnd('/')
+        }
+
         private const val K_BROWSE = "stats_browse_ms"
         private const val K_WATCH = "stats_watch_ms"
         private const val K_SINCE = "stats_since"
