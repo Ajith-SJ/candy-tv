@@ -284,6 +284,8 @@ class MainActivity : Activity(), CursorView.Listener {
         // are caught from the start. onPageFinished still injects them as a fallback.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, LITE_JS, setOf("*"))
+            val hd = VPN_SITES.flatMap { listOf("https://$it", "https://*.$it") }.toSet()
+            WebViewCompat.addDocumentStartJavaScript(web, FORCE_HD_JS, hd)
         }
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
@@ -1162,6 +1164,8 @@ class MainActivity : Activity(), CursorView.Listener {
             setLoading(false)
             onNavigated(url)
             view.evaluateJavascript(LITE_JS, null)
+            if ((History.host(url) ?: "").let { h -> VPN_SITES.any { h == it || h.endsWith(".$it") } })
+                view.evaluateJavascript(FORCE_HD_JS, null)
             resumeIfAsked(url)
             maybeScan(url)
         }
@@ -1535,6 +1539,57 @@ class MainActivity : Activity(), CursorView.Listener {
             for(var e=document.elementFromPoint(x,y);e;e=e.parentElement) if(e.scrollTop>0) return false;
             return (document.scrollingElement||document.documentElement).scrollTop<=0;
         })(__X__,__Y__)"""
+
+        /**
+         * Hotstar over the VPN: every video piece takes ~1 s to start arriving, so the player's
+         * speed guess stays tiny and it sits at 240p although the line carries 1080p (2-3 Mbit/s).
+         * Its player is Shaka (window.HSPlayer.shaka): catch each player instance and give its
+         * quality picker a floor of 1080p. If the buffer runs low the floor steps down (720p,
+         * then none) and climbs back after the buffer has stayed full for half a minute.
+         */
+        private const val FORCE_HD_JS = """(function(){
+            if (window.__tvHd) return; window.__tvHd = true;
+            var STEPS = [1080, 720, 0], players = [];
+            function hook(){
+              var S = window.shaka || (window.HSPlayer && window.HSPlayer.shaka);
+              var proto = S && S.Player && S.Player.prototype;
+              if (!proto) return false;
+              if (proto.__tvHd) return true;
+              proto.__tvHd = true;
+              Object.getOwnPropertyNames(proto).forEach(function(m){
+                var f = proto[m];
+                if (typeof f !== 'function' || m === 'constructor') return;
+                proto[m] = function(){
+                  if (players.indexOf(this) < 0) { players.push(this); this.__tvStep = -1; this.__tvFull = 0; }
+                  return f.apply(this, arguments);
+                };
+              });
+              return true;
+            }
+            function ahead(v){
+              for (var i = 0; i < v.buffered.length; i++)
+                if (v.buffered.start(i) <= v.currentTime + 0.5 && v.buffered.end(i) > v.currentTime)
+                  return v.buffered.end(i) - v.currentTime;
+              return 0;
+            }
+            function set(p, step){
+              p.__tvStep = step;
+              try { p.configure({abr: {restrictions: {minHeight: STEPS[step]}}}); } catch (e) {}
+            }
+            var timer = setInterval(function(){
+              if (!hook()) return;
+              players = players.filter(function(p){ try { return !!p.getMediaElement(); } catch (e) { return false; } });
+              players.forEach(function(p){
+                var v = p.getMediaElement();
+                if (p.__tvStep < 0) { set(p, 0); return; }
+                if (v.paused || v.readyState < 2) return;
+                var b = ahead(v);
+                if (b < 8 && p.__tvStep < STEPS.length - 1) { set(p, p.__tvStep + 1); p.__tvFull = 0; return; }
+                p.__tvFull = b >= 25 ? p.__tvFull + 1 : 0;
+                if (p.__tvFull >= 6 && p.__tvStep > 0) { set(p, p.__tvStep - 1); p.__tvFull = 0; }
+              });
+            }, 5000);
+        })();"""
 
         /**
          * Pure CSS, no ongoing script work (an earlier MutationObserver re-styled whole subtrees
