@@ -9,7 +9,7 @@ import java.time.temporal.ChronoUnit
 
 /**
  * The wedding day, counted up on the home screen and the screensaver. Kept on the TV only (not in
- * the code), set over adb (an empty value removes it):
+ * the code): set in Candy's settings (Together, Wedding day), or over adb (an empty value removes it):
  * adb shell am broadcast -n com.home.candy/.DeviceNameReceiver --es married 2020-01-31
  */
 object Married {
@@ -50,6 +50,19 @@ object Married {
         n % 10 == 2 -> "nd"
         n % 10 == 3 -> "rd"
         else -> "th"
+    }
+
+    /** Settings: pick the day with the remote (spinners: up/down changes, left/right moves), or remove it. */
+    fun choose(a: android.app.Activity, done: () -> Unit) {
+        val d = date(a) ?: LocalDate.now()
+        @Suppress("DEPRECATION")
+        val dialog = android.app.DatePickerDialog(a, android.app.AlertDialog.THEME_HOLO_DARK, { _, y, m, day ->
+            set(a, LocalDate.of(y, m + 1, day).toString()); done()
+        }, d.year, d.monthValue - 1, d.dayOfMonth)
+        dialog.setTitle("Wedding day")
+        dialog.datePicker.maxDate = System.currentTimeMillis()
+        if (date(a) != null) dialog.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "Remove") { _, _ -> set(a, ""); done() }
+        dialog.show()
     }
 
     private fun prefs(c: Context) = c.getSharedPreferences("married", Context.MODE_PRIVATE)

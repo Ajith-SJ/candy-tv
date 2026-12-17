@@ -421,24 +421,6 @@
         </com.home.candy.Row>
     </LinearLayout>
 
-    <!-- Together: days since the wedding (set on the TV, see Married.kt) and the screensaver. -->
-    <LinearLayout
-        android:id="@+id/married_section"
-        style="@style/Section"
-        android:visibility="gone">
-
-        <TextView
-            style="@style/RowTitle"
-            android:text="Together" />
-
-        <com.home.candy.Row style="@style/Row">
-
-            <LinearLayout
-                android:id="@+id/married_row"
-                style="@style/RowInner" />
-        </com.home.candy.Row>
-    </LinearLayout>
-
     <LinearLayout
         android:id="@+id/continue_section"
         style="@style/Section">
@@ -537,6 +519,24 @@
 
             <LinearLayout
                 android:id="@+id/net_row"
+                style="@style/RowInner" />
+        </com.home.candy.Row>
+    </LinearLayout>
+
+    <!-- Together: days since the wedding (set on the TV, see Married.kt) and the screensaver. -->
+    <LinearLayout
+        android:id="@+id/married_section"
+        style="@style/Section"
+        android:visibility="gone">
+
+        <TextView
+            style="@style/RowTitle"
+            android:text="Together" />
+
+        <com.home.candy.Row style="@style/Row">
+
+            <LinearLayout
+                android:id="@+id/married_row"
                 style="@style/RowInner" />
         </com.home.candy.Row>
     </LinearLayout>

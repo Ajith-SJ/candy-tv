@@ -76,6 +76,10 @@ class SettingsActivity : Activity() {
             Departures.setRadius(this, if (Departures.radius(this) == 350) 500 else 350)
         }
         row("home", "Home location", Place.manual(this)?.label ?: "Automatic") { HomeLocation.choose(this) { build() } }
+        section("Together")
+        // Shows the Together widget at the bottom of the home screen, and the count on the screensaver.
+        row("married", "Wedding day", Married.date(this)?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))
+            ?: "Not set") { Married.choose(this) { build() } }
         if (focused != null) list.findViewWithTag<View>(focused)?.requestFocus()
     }
 
