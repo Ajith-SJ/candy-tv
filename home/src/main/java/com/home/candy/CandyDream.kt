@@ -49,6 +49,7 @@ class CandyDream : DreamService() {
     private lateinit var weatherDot: TextView
     private lateinit var timer: TextView
     private lateinit var birthdays: LinearLayout
+    private lateinit var married: LinearLayout
     private lateinit var deps: LinearLayout
     private lateinit var now: FrameLayout
     private lateinit var nowLabel: TextView
@@ -136,6 +137,9 @@ class CandyDream : DreamService() {
         // Side by side, level with the clock.
         birthdays = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         content.addView(birthdays, at(RIGHT_X, 120, COL_RIGHT_W, -2))
+        // Under them: time since the wedding day (or in their place when there are none).
+        married = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
+        content.addView(married, at(RIGHT_X, 186, COL_RIGHT_W, -2))
 
         // Bottom left: departures. Bottom right: now playing. Both headers on one line.
         deps = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
@@ -206,6 +210,7 @@ class CandyDream : DreamService() {
                 applyMode()
                 showClock()
                 showBirthdays()
+                showMarried()
                 showDepartures()
                 drift()
             }
@@ -432,6 +437,38 @@ class CandyDream : DreamService() {
             birthdays.addView(item, LinearLayout.LayoutParams(-2, dp(48)).apply { if (i > 0) marginStart = dp(28) })
         }
         birthdays.visibility = if (birthdays.childCount == 0) View.GONE else View.VISIBLE
+    }
+
+    /** The thali and how long since the wedding: "3 years 3 months 27 days", then days and hours. */
+    private fun showMarried() {
+        married.removeAllViews()
+        val day = Married.date(this)
+        if (day == null) { married.visibility = View.GONE; return }
+        val s = Married.since(day)
+        married.visibility = View.VISIBLE
+        (married.layoutParams as FrameLayout.LayoutParams).topMargin = dp(if (birthdays.visibility == View.VISIBLE) 186 else 120)
+        married.addView(ImageView(this).apply { setImageResource(R.drawable.thali); alpha = if (aod) 0.7f else 1f },
+            LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(10) })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(label(if (s.anniversaryIn == 0) "HAPPY ${Married.ordinal(s.anniversary).uppercase(Locale.ROOT)} ANNIVERSARY" else "MARRIED",
+            11f, GOLD, "sans-serif-medium").apply { letterSpacing = 0.18f; includeFontPadding = false })
+        col.addView(label("", 13f, MUTED, "sans-serif-light").apply {
+            text = SpannableStringBuilder().apply {
+                fun part(n: Int, unit: String) {
+                    if (isNotEmpty()) append("  ")
+                    val st = length; append(n.toString())
+                    setSpan(AbsoluteSizeSpan(24, true), st, length, 0)
+                    setSpan(ForegroundColorSpan(TEXT), st, length, 0)
+                    append(" $unit")
+                }
+                if (s.years > 0) part(s.years, if (s.years == 1) "year" else "years")
+                if (s.years > 0 || s.months > 0) part(s.months, if (s.months == 1) "month" else "months")
+                part(s.days, if (s.days == 1) "day" else "days")
+            }
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
+        val nf = java.text.NumberFormat.getIntegerInstance(Locale.ENGLISH)
+        col.addView(label("${nf.format(s.totalDays)} days · ${nf.format(s.totalHours)} hours together", 12f, MUTED))
+        married.addView(col)
     }
 
     /** Somewhere slightly different each minute, and dimmed: more in always-on and at night. */

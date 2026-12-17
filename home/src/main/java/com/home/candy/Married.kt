@@ -1,0 +1,56 @@
+package com.home.candy
+
+import android.content.Context
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.Period
+import java.time.temporal.ChronoUnit
+
+/**
+ * The wedding day, counted up on the home screen and the screensaver. Kept on the TV only (not in
+ * the code), set over adb (an empty value removes it):
+ * adb shell am broadcast -n com.home.candy/.DeviceNameReceiver --es married 2020-01-31
+ */
+object Married {
+    class Since(
+        val years: Int, val months: Int, val days: Int,
+        val totalDays: Long, val totalHours: Long, val totalMinutes: Long,
+        /** Days to the next anniversary; 0 on the day itself. */
+        val anniversaryIn: Int,
+        /** Which anniversary comes next (or is today). */
+        val anniversary: Int,
+    )
+
+    fun date(c: Context): LocalDate? =
+        prefs(c).getString("date", null)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+    fun set(c: Context, value: String) {
+        val v = value.trim()
+        if (v.isEmpty()) { prefs(c).edit().remove("date").apply(); return }
+        LocalDate.parse(v) // must parse: yyyy-MM-dd
+        prefs(c).edit().putString("date", v).apply()
+    }
+
+    fun since(day: LocalDate, now: LocalDateTime = LocalDateTime.now()): Since {
+        val today = now.toLocalDate()
+        val p = Period.between(day, today)
+        val minutes = Duration.between(day.atStartOfDay(), now).toMinutes().coerceAtLeast(0)
+        var n = today.year - day.year
+        var next = day.plusYears(n.toLong())
+        if (next.isBefore(today)) { n++; next = day.plusYears(n.toLong()) }
+        return Since(p.years, p.months, p.days, ChronoUnit.DAYS.between(day, today), minutes / 60, minutes,
+            ChronoUnit.DAYS.between(today, next).toInt(), n)
+    }
+
+    /** 1st, 2nd, 3rd, 4th … */
+    fun ordinal(n: Int): String = n.toString() + when {
+        n % 100 in 11..13 -> "th"
+        n % 10 == 1 -> "st"
+        n % 10 == 2 -> "nd"
+        n % 10 == 3 -> "rd"
+        else -> "th"
+    }
+
+    private fun prefs(c: Context) = c.getSharedPreferences("married", Context.MODE_PRIVATE)
+}

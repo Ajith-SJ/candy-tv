@@ -243,6 +243,7 @@ class HomeActivity : Activity() {
                 setSpan(android.text.style.ForegroundColorSpan(TEXT), start, length, 0)
             }
             showTimers()
+            showMarried()
             handler.postDelayed(this, 60_000L - now.get(Calendar.SECOND) * 1000L)
         }
     }
@@ -1158,6 +1159,105 @@ class HomeActivity : Activity() {
         }
     }
 
+
+    // ---------------------------------------------------------------- together
+
+    /**
+     * Together: a wide card counting up from the wedding day (years, months and days, then the
+     * days, hours and minutes so far), the next anniversary, and a card that starts the
+     * screensaver. Hidden until the date is set on the TV (see Married.kt). Redrawn each minute.
+     */
+    private fun showMarried() {
+        val section = findViewById<View>(R.id.married_section)
+        val row = findViewById<LinearLayout>(R.id.married_row)
+        val day = Married.date(this)
+        if (day == null) { section.visibility = View.GONE; row.removeAllViews(); row.tag = null; return }
+        val s = Married.since(day)
+        val key = "$day|${s.totalMinutes}"
+        if (row.tag == key) return
+        row.tag = key
+        section.visibility = View.VISIBLE
+        val focused = (0 until row.childCount).indexOfFirst { row.getChildAt(it).hasFocus() }
+        row.removeAllViews()
+
+        val card = Card(this, 20f, R.drawable.hero_ring, 1.03f).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(MARRIED_W), dp(MARRIED_H)).apply { marginEnd = dp(16) }
+            inner.background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF5A1430.toInt(), 0xFF3A0E2A.toInt(), 0xFF1C0B1E.toInt()))
+            contentDescription = "Married ${s.years} years ${s.months} months ${s.days} days. OK starts the screensaver."
+            setOnClickListener { startScreensaver() }
+        }
+        // A soft golden glow behind the thali.
+        card.addView(View(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                gradientType = android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = dp(90).toFloat()
+                colors = intArrayOf(0x55F2C14E, 0x00F2C14E)
+            }
+        }, FrameLayout.LayoutParams(dp(180), dp(180)).apply { leftMargin = -dp(14); topMargin = -dp(14) })
+        card.addView(ImageView(this).apply { setImageResource(R.drawable.thali) },
+            FrameLayout.LayoutParams(dp(128), dp(128)).apply { leftMargin = dp(12); topMargin = dp(12) })
+
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+        val dateText = day.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
+        col.addView(label("MARRIED  ·  ${dateText.uppercase(Locale.ROOT)}", 10f, GOLD).apply {
+            letterSpacing = 0.16f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        })
+        // 3 years 3 months 27 days: numbers big and white, units small and muted.
+        col.addView(label("", 13f, MUTED).apply {
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            text = android.text.SpannableStringBuilder().apply {
+                fun part(n: Int, one: String, many: String) {
+                    if (isNotEmpty()) append("  ")
+                    val st = length
+                    append(n.toString())
+                    setSpan(android.text.style.AbsoluteSizeSpan(30, true), st, length, 0)
+                    setSpan(android.text.style.ForegroundColorSpan(TEXT), st, length, 0)
+                    append(" " + if (n == 1) one else many)
+                }
+                if (s.years > 0) part(s.years, "year", "years")
+                if (s.years > 0 || s.months > 0) part(s.months, "month", "months")
+                part(s.days, "day", "days")
+            }
+            setPadding(0, dp(2), 0, 0)
+        })
+        val nf = java.text.NumberFormat.getIntegerInstance(Locale.ENGLISH)
+        col.addView(label("${nf.format(s.totalDays)} days  ·  ${nf.format(s.totalHours)} hours  ·  ${nf.format(s.totalMinutes)} minutes", 12f, TEXT).apply {
+            alpha = 0.85f; setPadding(0, dp(2), 0, 0)
+        })
+        col.addView(label(when (s.anniversaryIn) {
+            0 -> "Happy ${Married.ordinal(s.anniversary)} anniversary! 💐"
+            1 -> "${Married.ordinal(s.anniversary)} anniversary tomorrow"
+            else -> "${Married.ordinal(s.anniversary)} anniversary in ${s.anniversaryIn} days"
+        }, 12f, if (s.anniversaryIn <= 7) PINK_SOFT else MUTED).apply { setPadding(0, dp(6), 0, 0) })
+        card.addView(col, FrameLayout.LayoutParams(-1, -1).apply { leftMargin = dp(156); rightMargin = dp(16) })
+        row.addView(card)
+
+        // The screensaver, right now (the card above does the same on OK).
+        val saver = Card(this, 20f, R.drawable.hero_ring, 1.05f).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(MARRIED_H), dp(MARRIED_H)).apply { marginEnd = dp(16) }
+            inner.background = getDrawable(R.drawable.hero_bg)
+            contentDescription = "Start the screensaver"
+            setOnClickListener { startScreensaver() }
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        box.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_moon); imageTintList = ColorStateList.valueOf(GOLD)
+        }, LinearLayout.LayoutParams(dp(36), dp(36)))
+        box.addView(label("Screensaver", 14f, TEXT).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) })
+        box.addView(label("Start now", 11f, MUTED).apply { gravity = Gravity.CENTER })
+        saver.addView(box, FrameLayout.LayoutParams(-1, -1))
+        row.addView(saver)
+        if (focused >= 0) row.getChildAt(focused)?.requestFocus()
+    }
+
+    /** Candy's screensaver now: Android's own "start now" (as in the screensaver settings), else those settings. */
+    private fun startScreensaver() {
+        val now = Intent(Intent.ACTION_MAIN).setClassName("com.android.systemui", "com.android.systemui.Somnambulator")
+        if (!launch(now, quiet = true)) launch(Intent(android.provider.Settings.ACTION_DREAM_SETTINGS))
+    }
+
     // ---------------------------------------------------------------- shared bits
 
     /** A rounded, focusable card (see Card.kt): the ring and grow-on-focus never redraw its content. */
@@ -1243,6 +1343,9 @@ class HomeActivity : Activity() {
         private const val SKY_TEXT = 0xFF5CC8FF.toInt()
         private const val LILAC_TEXT = 0xFFB79CFF.toInt()
         private const val GOLD = 0xFFF2C879.toInt()
+        private const val PINK_SOFT = 0xFFFF9CCB.toInt()
+        private const val MARRIED_W = 560
+        private const val MARRIED_H = 152
         private const val ORANGE = 0xFFFF9F5A.toInt()
         /** Opaque surface (see-through glass cost blending on large areas). */
         private const val GLASS = 0xFF2A1745.toInt()
