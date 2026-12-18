@@ -14,3 +14,8 @@ local.properties
 
 # Private branding for the author's own builds (overrides the neutral icons in release builds).
 app/src/release/
+
+# Personal pictures stay on the TV only, never in the repo
+couple.png
+*.jpg
+*.jpeg
