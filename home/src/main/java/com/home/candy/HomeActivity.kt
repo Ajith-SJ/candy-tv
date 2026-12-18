@@ -1188,7 +1188,7 @@ class HomeActivity : Activity() {
             contentDescription = "Married ${s.years} years ${s.months} months ${s.days} days. OK starts the screensaver."
             setOnClickListener { startScreensaver() }
         }
-        // A soft golden glow behind the thali.
+        // A soft golden glow behind the couple.
         card.addView(View(this).apply {
             background = android.graphics.drawable.GradientDrawable().apply {
                 gradientType = android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT
@@ -1196,7 +1196,7 @@ class HomeActivity : Activity() {
                 colors = intArrayOf(0x55F2C14E, 0x00F2C14E)
             }
         }, FrameLayout.LayoutParams(dp(180), dp(180)).apply { leftMargin = -dp(14); topMargin = -dp(14) })
-        card.addView(ImageView(this).apply { setImageResource(R.drawable.thali) },
+        card.addView(ImageView(this).apply { setImageResource(R.drawable.couple) },
             FrameLayout.LayoutParams(dp(128), dp(128)).apply { leftMargin = dp(12); topMargin = dp(12) })
 
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }

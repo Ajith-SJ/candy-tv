@@ -439,7 +439,7 @@ class CandyDream : DreamService() {
         birthdays.visibility = if (birthdays.childCount == 0) View.GONE else View.VISIBLE
     }
 
-    /** The thali and how long since the wedding: "3 years 3 months 27 days", then days and hours. */
+    /** The couple and how long since the wedding: "3 years 3 months 27 days", then days and hours. */
     private fun showMarried() {
         married.removeAllViews()
         val day = Married.date(this)
@@ -447,7 +447,7 @@ class CandyDream : DreamService() {
         val s = Married.since(day)
         married.visibility = View.VISIBLE
         (married.layoutParams as FrameLayout.LayoutParams).topMargin = dp(if (birthdays.visibility == View.VISIBLE) 186 else 120)
-        married.addView(ImageView(this).apply { setImageResource(R.drawable.thali); alpha = if (aod) 0.7f else 1f },
+        married.addView(ImageView(this).apply { setImageResource(R.drawable.couple); alpha = if (aod) 0.7f else 1f },
             LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(10) })
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(label(if (s.anniversaryIn == 0) "HAPPY ${Married.ordinal(s.anniversary).uppercase(Locale.ROOT)} ANNIVERSARY" else "MARRIED",
