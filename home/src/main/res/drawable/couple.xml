@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A newly married couple: groom in a gold sherwani, bride in a red saree with jasmine in her bun. -->
+<!-- A newly married couple: groom (moustache, gold sherwani) and bride (red saree, jasmine in her bun) hugging. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
     <path android:fillColor="#FF8FB1" android:fillAlpha="0.28" android:pathData="M60,100 C20,74 10,50 24,34 C36,20 52,26 60,38 C68,26 84,20 96,34 C110,50 100,74 60,100Z"/>
@@ -16,9 +16,10 @@
     <path android:fillColor="#C98B5B" android:pathData="M33.5,62 a12.5,12.5 0 1,0 25.0,0 a12.5,12.5 0 1,0 -25.0,0Z"/>
     <path android:fillColor="#2B1B14" android:pathData="M33.5,61 C32,47 40,42 48,42.5 C57,43 61,49 58.6,59 C56,53 51,51 46,52 C41,53 36,56 33.5,61Z"/>
     <path android:fillColor="#2B1B14" android:pathData="M37,49 C40,38 55,37 59,47 C53,43 44,44 37,49Z"/>
-    <path android:fillColor="#3A2A20" android:pathData="M33.8,64 C34.5,74 40,78.5 46,78.5 C52,78.5 57.5,74 58.2,64 C56,70 52,71.5 46,71.5 C40,71.5 36,70 33.8,64Z"/>
     <path android:fillColor="#2B1B14" android:pathData="M40.2,62 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0ZM49.2,62 a1.3,1.3 0 1,0 2.6,0 a1.3,1.3 0 1,0 -2.6,0Z"/>
-    <path android:fillColor="#7A2E1F" android:pathData="M42.5,67 C44.5,69.6 47.5,69.6 49.5,67 C47.5,68.2 44.5,68.2 42.5,67Z"/>
+    <path android:fillColor="#2B1B14" android:pathData="M40.2,67.2 C41.8,64.6 44.8,64.6 46,66 C47.2,64.6 50.2,64.6 51.8,67.2 C49.8,66.6 47.8,67.4 46,67.4 C44.2,67.4 42.2,66.6 40.2,67.2Z"/>
+    <path android:fillColor="#7A2E1F" android:pathData="M42.5,69.4 C44.5,72 47.5,72 49.5,69.4 C47.5,70.6 44.5,70.6 42.5,69.4Z"/>
+    <path android:fillColor="#E08A6A" android:fillAlpha="0.45" android:pathData="M37.2,67.5 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0ZM51.2,67.5 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0Z"/>
     <path android:fillColor="#2B1B14" android:pathData="M84,51 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0Z"/>
     <path android:fillColor="#FFFFFF" android:pathData="M82.8,46.5 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0ZM85.8,44 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0ZM89.8,43.5 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0ZM93.3,46 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0ZM94.89999999999999,50 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0ZM94.5,54.5 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0Z"/>
     <path android:fillColor="#D7263D" android:pathData="M52,120 C54,100 62,88 76,87 C90,88 98,100 100,120Z"/>
@@ -26,6 +27,11 @@
     <path android:fillColor="#D9A07A" android:pathData="M71,75 h8 v13 h-8z"/>
     <path android:fillColor="#F2B134" android:pathData="M69,86 C72,93 80,93 83,86 C80,90.5 72,90.5 69,86Z"/>
     <path android:fillColor="#E0182D" android:pathData="M74.4,91.5 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0Z"/>
+    <path android:fillColor="#C98B5B" android:pathData="M91.5,93.5 C94.5,90.2 100.5,90.8 101.2,95.2 C101.8,99.2 98,102 94.2,101.2 C92.4,99.4 91.2,96.4 91.5,93.5Z"/>
+    <path android:fillColor="#D9A07A" android:pathData="M57,96.5 C59,98.5 62.5,100 66,100.6 L65,105.8 C61,105 57.5,103 55.5,100.5Z"/>
+    <path android:fillColor="#D9A07A" android:pathData="M51.2,97.2 a3.4,3.4 0 1,0 6.8,0 a3.4,3.4 0 1,0 -6.8,0Z"/>
+    <path android:fillColor="#F2B134" android:pathData="M63.2,99.6 C64.2,101.6 64.4,104 63.6,106 L65.6,106.4 C66.4,104.2 66.2,101.6 65.2,99.8ZM66.4,100.4 C67.4,102.4 67.6,104.8 66.8,106.6 L68.6,106.8 C69.4,104.6 69.2,102.2 68.2,100.6Z"/>
+    <path android:fillColor="#C8102E" android:pathData="M65.3,100.1 C66.3,102.1 66.5,104.5 65.7,106.4 L66.9,106.6 C67.7,104.4 67.5,102 66.5,100.3Z"/>
     <path android:fillColor="#2B1B14" android:pathData="M62,60 a14,14 0 1,0 28,0 a14,14 0 1,0 -28,0Z"/>
     <path android:fillColor="#2B1B14" android:pathData="M62.5,62 C60.5,73 62,81 66,85 L69,74ZM89.5,62 C91.5,73 90,81 86,85 L83,74Z"/>
     <path android:fillColor="#D9A07A" android:pathData="M64.5,65 a11.5,11.5 0 1,0 23.0,0 a11.5,11.5 0 1,0 -23.0,0Z"/>
