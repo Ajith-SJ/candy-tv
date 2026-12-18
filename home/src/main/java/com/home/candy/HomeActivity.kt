@@ -1196,8 +1196,10 @@ class HomeActivity : Activity() {
                 colors = intArrayOf(0x55F2C14E, 0x00F2C14E)
             }
         }, FrameLayout.LayoutParams(dp(180), dp(180)).apply { leftMargin = -dp(14); topMargin = -dp(14) })
-        card.addView(ImageView(this).apply { setImageResource(R.drawable.couple) },
-            FrameLayout.LayoutParams(dp(128), dp(128)).apply { leftMargin = dp(12); topMargin = dp(12) })
+        card.addView(ImageView(this).apply {
+            val own = Married.picture(this@HomeActivity, dp(136))
+            if (own != null) setImageBitmap(own) else setImageResource(R.drawable.couple)
+        }, FrameLayout.LayoutParams(dp(128), dp(136)).apply { leftMargin = dp(12); topMargin = dp(8) })
 
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
         val dateText = day.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))

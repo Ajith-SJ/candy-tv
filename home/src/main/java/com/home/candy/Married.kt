@@ -11,6 +11,9 @@ import java.time.temporal.ChronoUnit
  * The wedding day, counted up on the home screen and the screensaver. Kept on the TV only (not in
  * the code): set in Candy's settings (Together, Wedding day), or over adb (an empty value removes it):
  * adb shell am broadcast -n com.home.candy/.DeviceNameReceiver --es married 2020-01-31
+ *
+ * A picture of the two of them can replace the drawn couple, also kept on the TV only:
+ * adb push couple.png /sdcard/Android/data/com.home.candy/files/couple.png (delete it to go back).
  */
 object Married {
     class Since(
@@ -21,6 +24,23 @@ object Married {
         /** Which anniversary comes next (or is today). */
         val anniversary: Int,
     )
+
+    private var cached: Pair<Long, android.graphics.Bitmap>? = null
+
+    /** The couple's own picture (see above), at most [maxPx] tall; null when there is none. */
+    fun picture(c: Context, maxPx: Int): android.graphics.Bitmap? {
+        val f = java.io.File(c.getExternalFilesDir(null) ?: return null, "couple.png")
+        if (!f.isFile) { cached = null; return null }
+        cached?.let { (at, bmp) -> if (at == f.lastModified() && bmp.height <= maxPx * 2) return bmp }
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.path, o)
+        var sample = 1
+        while (o.outHeight / (sample * 2) >= maxPx) sample *= 2
+        val bmp = android.graphics.BitmapFactory.decodeFile(f.path,
+            android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        cached = f.lastModified() to bmp
+        return bmp
+    }
 
     fun date(c: Context): LocalDate? =
         prefs(c).getString("date", null)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
