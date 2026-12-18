@@ -11,8 +11,8 @@ android {
         applicationId = "com.home.candy"
         minSdk = 29
         targetSdk = 35
-        versionCode = 54
-        versionName = "1.53"
+        versionCode = 55
+        versionName = "1.54"
     }
 
     buildTypes {
